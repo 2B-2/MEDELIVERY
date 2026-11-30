@@ -7,10 +7,44 @@ const router = express.Router();
 // 모든 AI 자서전 인터뷰 API는 로그인 인증 필요 (호출 시 last_active_at 자동 갱신)
 router.use(authenticate);
 
+const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
+
 /**
- * [1. AI 인터뷰 질문 생성기 — 추후 LLM 모델(Gemini / OpenAI) 자동 연동]
- * - GEMINI_API_KEY가 .env에 설정되어 있으면 Google Gemini LLM이 이전 대화를 읽고 다음 질문을 생성합니다.
- * - 키가 없더라도 단원 주제와 문답 단계에 맞춰 자연스러운 다음 인터뷰 질문이 자동 생성됩니다.
+ * Groq Chat Completions 호출 헬퍼
+ */
+async function callGroqChat({ systemPrompt, userPrompt, model = 'llama-3.1-8b-instant', temperature = 0.7 }) {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) return null;
+
+  const response = await fetch(GROQ_API_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      temperature,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+    }),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => '');
+    throw new Error(`Groq HTTP ${response.status}: ${errText}`);
+  }
+
+  const json = await response.json();
+  return json.choices?.[0]?.message?.content?.trim() || null;
+}
+
+/**
+ * [1. AI 인터뷰 질문 생성기 — Groq LLM 자동 연동]
+ * - GROQ_API_KEY가 .env에 설정되어 있으면 Groq LLM이 이전 대화를 읽고 다음 질문을 생성합니다.
+ * - 키가 없거나 호출이 실패하면 단원 주제와 문답 단계에 맞춰 내장 인터뷰 질문이 자동 생성됩니다.
  */
 async function generateNextAiQuestion(chapterName, previousQuestions = []) {
   // 자서전 본문 레코드는 제외한 순수 Q&A 개수 계산
@@ -20,34 +54,24 @@ async function generateNextAiQuestion(chapterName, previousQuestions = []) {
   const stepIndex = pureQna.length;
   const chapter = String(chapterName || '').trim();
 
-  // .env에 GEMINI_API_KEY가 있는 경우 실제 Google Gemini API 호출
-  if (process.env.GEMINI_API_KEY) {
+  if (process.env.GROQ_API_KEY) {
     try {
       const historyText = pureQna.map((q) => q.question_answer).join('\n\n');
-      const prompt = `당신은 사용자의 인생 이야기를 따뜻하게 이끌어내는 자서전 인터뷰어입니다.
-현재 단원 주제는 「${chapter}」입니다.
+      const aiText = await callGroqChat({
+        model: 'llama-3.1-8b-instant',
+        temperature: 0.7,
+        systemPrompt:
+          '당신은 사용자의 인생 이야기를 따뜻하고 깊이 있게 이끌어내는 자서전 인터뷰어입니다. 반드시 자연스러운 한국어로만 답변하며, "Q:" 같은 접두사나 부가 설명 없이 질문 한두 문장만 출력하세요.',
+        userPrompt: `현재 자서전 단원 주제는 「${chapter}」입니다.
 지금까지의 문답 기록:
 ${historyText || '(아직 문답 없음 - 첫 질문을 해주세요)'}
 
-위 맥락에 이어서 사용자가 그때의 기억과 감정을 떠올릴 수 있는 따뜻하고 구체적인 다음 질문 1개만 한국어 한두 문장으로 작성해 주세요. ("Q:" 접두사 없이 질문만 출력)`;
+위 맥락에 이어서 사용자가 그때의 기억과 감정을 생생하게 떠올릴 수 있는 따뜻하고 구체적인 다음 질문 1개만 작성해 주세요.`,
+      });
 
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${process.env.GEMINI_API_KEY}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-          }),
-        }
-      );
-      if (response.ok) {
-        const json = await response.json();
-        const aiText = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (aiText) return aiText;
-      }
+      if (aiText) return aiText;
     } catch (err) {
-      console.warn('[AI Interview] Gemini API 호출 실패, 내장 시나리오로 대체합니다:', err.message);
+      console.warn('[AI Interview] Groq API 호출 실패, 내장 시나리오로 대체합니다:', err.message);
     }
   }
 
@@ -68,7 +92,7 @@ ${historyText || '(아직 문답 없음 - 첫 질문을 해주세요)'}
 }
 
 /**
- * [2. 문답(Q&A) 기반 1인칭 자서전 본문 자동 생성기 — LLM & 내장 에디터 호환]
+ * [2. 문답(Q&A) 기반 1인칭 자서전 본문 자동 생성기 — Groq LLM & 내장 에디터 호환]
  * - 해당 단원에 쌓인 질문·답변(interviewQs) 기록들을 바탕으로 한 편의 1인칭 자서전 산문을 자동 작성합니다.
  */
 async function buildAutobiographyFromQna(chapterName, questions = []) {
@@ -80,32 +104,23 @@ async function buildAutobiographyFromQna(chapterName, questions = []) {
     return '';
   }
 
-  // .env에 GEMINI_API_KEY가 있으면 실제 LLM으로 문학적 자서전 생성
-  if (process.env.GEMINI_API_KEY) {
+  if (process.env.GROQ_API_KEY) {
     try {
       const historyText = pureQna.map((q) => q.question_answer).join('\n\n');
-      const prompt = `다음은 사용자의 자서전 단원 「${chapterName}」에 대한 인터뷰 문답 기록입니다.
+      const story = await callGroqChat({
+        model: 'llama-3.3-70b-versatile',
+        temperature: 0.75,
+        systemPrompt:
+          '당신은 인터뷰 기록을 바탕으로 감동적인 자서전을 집필하는 전문 작가입니다. 반드시 유려한 한국어 1인칭("나") 시점 산문(2~3문단)으로만 작성하고, 불필요한 머리말이나 해설은 붙이지 마세요.',
+        userPrompt: `다음은 사용자의 자서전 단원 「${chapterName}」에 대한 인터뷰 문답 기록입니다.
 ${historyText}
 
-위 문답에서 사용자가 대답한 내용을 바탕으로, 1인칭("나") 시점의 따뜻하고 감동적인 자서전 본문(산문 형태, 2~3문단)으로 자연스럽게 엮어서 작성해 주세요.`;
+위 문답에서 사용자가 대답한 내용을 바탕으로, 따뜻하고 진솔한 1인칭 자서전 본문으로 자연스럽게 엮어서 작성해 주세요.`,
+      });
 
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${process.env.GEMINI_API_KEY}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-          }),
-        }
-      );
-      if (response.ok) {
-        const json = await response.json();
-        const story = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (story) return story;
-      }
+      if (story) return story;
     } catch (err) {
-      console.warn('[AI Autobiography] Gemini 자서전 생성 실패, 내장 자서전 편집기로 대체합니다:', err.message);
+      console.warn('[AI Autobiography] Groq 자서전 생성 실패, 내장 자서전 편집기로 대체합니다:', err.message);
     }
   }
 
