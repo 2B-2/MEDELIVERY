@@ -8,7 +8,7 @@ const ROUTES = {
   login: '/login',
 } as const;
 
-const API_BASE_URL = 'http://3.26.210.69:4000/api';
+const API_BASE_URL = 'http://medelivery.duckdns.org';
 const MAX_PROFILE_IMAGE_BYTES = 5 * 1024 * 1024; // 최대 5MB
 
 interface UserProfile {

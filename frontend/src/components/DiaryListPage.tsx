@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent } from 'react';
 
 const TEMP_ROUTES = {
   main: '/main',
@@ -10,7 +10,7 @@ const TEMP_ROUTES = {
   profile: '/profile',
 } as const;
 
-const API_BASE_URL = 'http://3.26.210.69:4000/api';
+const API_BASE_URL = 'http://medelivery.duckdns.org/api';
 
 interface UserProfile {
   user_id: number;
@@ -23,6 +23,8 @@ interface DiaryItem {
   user_id: number;
   title: string;
   content: string;
+  image_url?: string | null;
+  image?: string | null;
   created_at: string;
 }
 
@@ -71,6 +73,34 @@ function formatDotDate(dateString: string): string {
   return `${yyyy}.${mm}.${dd}`;
 }
 
+// 이미지 파일을 웹 전송에 적합한 크기(최대 가로 1200px)의 Base64 Data URL로 변환
+function compressImageToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('이미지 파일을 읽지 못했습니다.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('유효하지 않은 이미지 형식입니다.'));
+      img.onload = () => {
+        const maxWidth = 1200;
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function DiaryListPage({ onLogout, onNavigate }: DiaryListPageProps) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [diaries, setDiaries] = useState<DiaryItem[]>([]);
@@ -87,7 +117,9 @@ export default function DiaryListPage({ onLogout, onNavigate }: DiaryListPagePro
   const [isEditing, setIsEditing] = useState(false);
   const [editTitle, setEditTitle] = useState('');
   const [editContent, setEditContent] = useState('');
+  const [editImage, setEditImage] = useState<string | null>(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // 사용자 정보 및 일기 목록 조회 (MEM-02: GET /api/diaries)
   useEffect(() => {
@@ -135,7 +167,7 @@ export default function DiaryListPage({ onLogout, onNavigate }: DiaryListPagePro
         }
       } catch {
         setFetchError(
-          '서버(http://3.26.210.69:4000)에 연결할 수 없습니다. 네트워크 상태를 확인해 주세요.'
+          '서버에 연결할 수 없습니다. 네트워크 상태를 확인해 주세요.'
         );
       } finally {
         setIsLoading(false);
@@ -201,6 +233,32 @@ export default function DiaryListPage({ onLogout, onNavigate }: DiaryListPagePro
     setIsEditing(false);
     setEditTitle(diary.title);
     setEditContent(diary.content);
+    setEditImage(diary.image_url || diary.image || null);
+  };
+
+  // 수정 모달에서 사진 파일 선택 처리
+  const handleImageFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      alert('이미지 파일(JPG, PNG, WEBP 등)만 업로드할 수 있습니다.');
+      return;
+    }
+
+    if (file.size > 10 * 1024 * 1024) {
+      alert('10MB 이하의 이미지 파일만 업로드해 주세요.');
+      return;
+    }
+
+    try {
+      const compressedDataUrl = await compressImageToDataUrl(file);
+      setEditImage(compressedDataUrl);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : '이미지 처리 중 오류가 발생했습니다.');
+    } finally {
+      e.target.value = '';
+    }
   };
 
   // 일기 수정 저장 (MEM-02: PUT /api/diaries/:diary_id)
@@ -225,6 +283,7 @@ export default function DiaryListPage({ onLogout, onNavigate }: DiaryListPagePro
         body: JSON.stringify({
           title: editTitle.trim(),
           content: editContent.trim(),
+          image_url: editImage,
         }),
       });
 
@@ -278,6 +337,8 @@ export default function DiaryListPage({ onLogout, onNavigate }: DiaryListPagePro
       alert('서버 연결 오류로 일기를 삭제하지 못했습니다.');
     }
   };
+
+  const selectedDiaryImage = selectedDiary?.image_url || selectedDiary?.image || null;
 
   return (
     <div className="min-h-screen w-full bg-[#FAF6F0] text-[#2C221A] font-['Noto_Sans_KR',sans-serif]">
@@ -542,6 +603,8 @@ export default function DiaryListPage({ onLogout, onNavigate }: DiaryListPagePro
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
               {visibleDiaries.map((diary, index) => {
                 const cover = CARD_COVERS[index % CARD_COVERS.length];
+                const diaryImage = diary.image_url || diary.image || null;
+
                 return (
                   <article
                     key={diary.diary_id}
@@ -551,29 +614,44 @@ export default function DiaryListPage({ onLogout, onNavigate }: DiaryListPagePro
                     <div
                       className={`relative h-44 w-full bg-gradient-to-br ${cover.bg} overflow-hidden flex items-end p-4`}
                     >
-                      <svg
-                        viewBox="0 0 320 160"
-                        className="absolute inset-0 w-full h-full opacity-35 group-hover:scale-105 transition-transform duration-500"
-                        preserveAspectRatio="none"
-                      >
-                        <circle cx="255" cy="42" r="24" fill="#FFFDF9" opacity="0.65" />
-                        <path
-                          d="M0 115 Q85 88 165 112 T320 100 L320 160 L0 160 Z"
-                          fill={cover.accent}
-                          opacity="0.45"
+                      {diaryImage ? (
+                        <img
+                          src={diaryImage}
+                          alt={diary.title}
+                          className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                         />
-                        <path
-                          d="M0 132 Q110 115 220 134 T320 124 L320 160 L0 160 Z"
-                          fill={cover.accent}
-                          opacity="0.7"
-                        />
-                      </svg>
-
-                      {index === 0 && sortOrder === 'latest' && (
-                        <span className="relative z-10 px-2.5 py-0.5 rounded-full bg-[#FAF6F0]/90 text-[#6E4E2E] text-[10px] font-bold tracking-wide shadow-2xs">
-                          최신 기록
-                        </span>
+                      ) : (
+                        <svg
+                          viewBox="0 0 320 160"
+                          className="absolute inset-0 w-full h-full opacity-35 group-hover:scale-105 transition-transform duration-500"
+                          preserveAspectRatio="none"
+                        >
+                          <circle cx="255" cy="42" r="24" fill="#FFFDF9" opacity="0.65" />
+                          <path
+                            d="M0 115 Q85 88 165 112 T320 100 L320 160 L0 160 Z"
+                            fill={cover.accent}
+                            opacity="0.45"
+                          />
+                          <path
+                            d="M0 132 Q110 115 220 134 T320 124 L320 160 L0 160 Z"
+                            fill={cover.accent}
+                            opacity="0.7"
+                          />
+                        </svg>
                       )}
+
+                      <div className="relative z-10 flex items-center gap-1.5">
+                        {index === 0 && sortOrder === 'latest' && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-[#FAF6F0]/90 text-[#6E4E2E] text-[10px] font-bold tracking-wide shadow-2xs">
+                            최신 기록
+                          </span>
+                        )}
+                        {diaryImage && (
+                          <span className="px-2 py-0.5 rounded-full bg-black/50 text-white text-[10px] font-medium backdrop-blur-2xs">
+                            사진 첨부
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <div className="p-5 flex-1 flex flex-col justify-between">
@@ -647,6 +725,51 @@ export default function DiaryListPage({ onLogout, onNavigate }: DiaryListPagePro
                   onChange={(e) => setEditTitle(e.target.value)}
                   className="w-full h-11 px-3.5 font-['Noto_Serif_KR',serif] text-lg font-bold bg-white border border-[#E8E1D9] rounded-xl text-[#2C221A] focus:outline-none focus:border-[#9B7348]"
                 />
+
+                {/* 사진 첨부/변경/삭제 영역 */}
+                <div className="p-3.5 rounded-2xl bg-white border border-[#E8E1D9]">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-semibold text-[#5C4632]">일기 사진</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleImageFileChange}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="px-3 py-1.5 rounded-lg bg-[#F2ECE3] hover:bg-[#E8DFD2] text-[#3E2D1E] text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        {editImage ? '사진 변경' : '사진 추가'}
+                      </button>
+                      {editImage && (
+                        <button
+                          type="button"
+                          onClick={() => setEditImage(null)}
+                          className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-xs font-semibold transition-colors cursor-pointer"
+                        >
+                          삭제
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {editImage ? (
+                    <img
+                      src={editImage}
+                      alt="첨부 이미지 미리보기"
+                      className="w-full max-h-60 object-cover rounded-xl border border-[#E8E1D9]"
+                    />
+                  ) : (
+                    <p className="text-[11px] text-[#9E9286] py-3 text-center">
+                      첨부된 사진이 없습니다.
+                    </p>
+                  )}
+                </div>
+
                 <textarea
                   rows={8}
                   value={editContent}
@@ -659,6 +782,16 @@ export default function DiaryListPage({ onLogout, onNavigate }: DiaryListPagePro
                 <h2 className="font-['Noto_Serif_KR',serif] text-2xl font-bold text-[#2C221A] pb-4 mb-5 border-b border-[#E8E1D9]">
                   {selectedDiary.title}
                 </h2>
+
+                {selectedDiaryImage && (
+                  <div className="mb-5 rounded-2xl overflow-hidden border border-[#E8E1D9] bg-white">
+                    <img
+                      src={selectedDiaryImage}
+                      alt={selectedDiary.title}
+                      className="w-full max-h-80 object-contain bg-[#F7F2EA]"
+                    />
+                  </div>
+                )}
 
                 <p className="text-sm text-[#3E2D1E] leading-8 whitespace-pre-wrap mb-8">
                   {selectedDiary.content}
@@ -680,7 +813,12 @@ export default function DiaryListPage({ onLogout, onNavigate }: DiaryListPagePro
                   <>
                     <button
                       type="button"
-                      onClick={() => setIsEditing(false)}
+                      onClick={() => {
+                        setIsEditing(false);
+                        setEditTitle(selectedDiary.title);
+                        setEditContent(selectedDiary.content);
+                        setEditImage(selectedDiaryImage);
+                      }}
                       className="h-9.5 px-4 rounded-xl bg-white border border-[#E8E1D9] text-xs font-semibold text-[#6E5D4F] cursor-pointer"
                     >
                       취소

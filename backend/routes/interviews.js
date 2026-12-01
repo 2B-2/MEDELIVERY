@@ -8,11 +8,17 @@ const router = express.Router();
 router.use(authenticate);
 
 const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
+const AUTOBIOGRAPHY_PREFIX = '[자서전 완성본]\n';
 
 /**
  * Groq Chat Completions 호출 헬퍼
  */
-async function callGroqChat({ systemPrompt, userPrompt, model = 'llama-3.1-8b-instant', temperature = 0.7 }) {
+async function callGroqChat({
+  systemPrompt,
+  userPrompt,
+  model = 'llama-3.1-8b-instant',
+  temperature = 0.7,
+}) {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) return null;
 
@@ -47,7 +53,6 @@ async function callGroqChat({ systemPrompt, userPrompt, model = 'llama-3.1-8b-in
  * - 키가 없거나 호출이 실패하면 단원 주제와 문답 단계에 맞춰 내장 인터뷰 질문이 자동 생성됩니다.
  */
 async function generateNextAiQuestion(chapterName, previousQuestions = []) {
-  // 자서전 본문 레코드는 제외한 순수 Q&A 개수 계산
   const pureQna = previousQuestions.filter(
     (q) => !String(q.question_answer).startsWith('[자서전 완성본]')
   );
@@ -71,11 +76,13 @@ ${historyText || '(아직 문답 없음 - 첫 질문을 해주세요)'}
 
       if (aiText) return aiText;
     } catch (err) {
-      console.warn('[AI Interview] Groq API 호출 실패, 내장 시나리오로 대체합니다:', err.message);
+      console.warn(
+        '[AI Interview] Groq API 호출 실패, 내장 시나리오로 대체합니다:',
+        err.message
+      );
     }
   }
 
-  // 기본 내장 AI 인터뷰 질문 시나리오
   const defaultFlow = [
     `「${chapter}」 단원을 시작해 볼까요? 이 시기를 떠올렸을 때 가장 먼저 생각나는 장면이나 장소는 어디인가요?`,
     `그 당시 함께했던 사람들 중에서 지금도 마음속에 깊이 남아 있는 분과 그분과의 일화를 들려주세요.`,
@@ -93,7 +100,6 @@ ${historyText || '(아직 문답 없음 - 첫 질문을 해주세요)'}
 
 /**
  * [2. 문답(Q&A) 기반 1인칭 자서전 본문 자동 생성기 — Groq LLM & 내장 에디터 호환]
- * - 해당 단원에 쌓인 질문·답변(interviewQs) 기록들을 바탕으로 한 편의 1인칭 자서전 산문을 자동 작성합니다.
  */
 async function buildAutobiographyFromQna(chapterName, questions = []) {
   const pureQna = questions.filter(
@@ -120,11 +126,13 @@ ${historyText}
 
       if (story) return story;
     } catch (err) {
-      console.warn('[AI Autobiography] Groq 자서전 생성 실패, 내장 자서전 편집기로 대체합니다:', err.message);
+      console.warn(
+        '[AI Autobiography] Groq 자서전 생성 실패, 내장 자서전 편집기로 대체합니다:',
+        err.message
+      );
     }
   }
 
-  // 내장 자서전 자동 편집기: Q&A에서 사용자의 답변(A:)들을 추출하여 자연스러운 1인칭 자서전 산문으로 구성
   const answers = pureQna.map((q) => {
     const raw = String(q.question_answer);
     const parts = raw.split(/\nA:\s*/);
@@ -147,7 +155,8 @@ ${historyText}
 }
 
 /**
- * 단원 번호(interview_id) 및 질문 번호(question_id) 자동 앞당김 재정렬 헬퍼
+ * 단원 번호(interview_id) 및 질문 번호(question_id) 재정렬 헬퍼
+ * - MySQL PRIMARY KEY(question_id) 중복을 막기 위해 전체 interviewQs 테이블 기준으로 고유 번호(1..N)를 부여합니다.
  */
 function reindexUserInterviews(userId) {
   const userInterviews = store.interviews.filter((i) => i.user_id === userId);
@@ -169,17 +178,33 @@ function reindexUserInterviews(userId) {
   seq.interview_id = store.interviews.length + 1;
 }
 
-function reindexInterviewQuestions(interviewId) {
-  const qs = store.interviewQs.filter((q) => q.interview_id === Number(interviewId));
-  qs.forEach((q, idx) => {
+function reindexInterviewQuestions() {
+  store.interviewQs.forEach((q, idx) => {
     q.question_id = idx + 1;
   });
   seq.question_id = store.interviewQs.length + 1;
 }
 
 /**
+ * 저장된 [자서전 완성본] 텍스트 추출 헬퍼
+ */
+function getSavedAutobiographyText(interview, questions = []) {
+  const savedRecord = questions.find((q) =>
+    String(q.question_answer).startsWith('[자서전 완성본]')
+  );
+  if (savedRecord) {
+    return String(savedRecord.question_answer)
+      .replace(/^\[자서전 완성본\]\s*/, '')
+      .trim();
+  }
+  if (interview && interview.autobiography_text) {
+    return interview.autobiography_text;
+  }
+  return '';
+}
+
+/**
  * [ITV-01] 1. AI 자서전 인터뷰 단원 생성 (POST /api/interviews)
- * - 대상 테이블 및 필드: interviews (interview_id, user_id, chapter_name, created_at)
  */
 router.post(
   '/',
@@ -199,23 +224,30 @@ router.post(
       (i) => i.user_id === req.user.user_id
     ).length;
 
+    const firstAiQuestion = await generateNextAiQuestion(trimmedChapter, []);
+
     const newInterview = {
       interview_id: myInterviewCount + 1,
       user_id: req.user.user_id,
       chapter_name: trimmedChapter,
       created_at: new Date().toISOString(),
+      next_ai_question: firstAiQuestion,
+      autobiography_text: '',
     };
 
     store.interviews.push(newInterview);
     reindexUserInterviews(req.user.user_id);
     saveStoreToDisk();
 
-    const firstAiQuestion = await generateNextAiQuestion(trimmedChapter, []);
-
     res.status(201).json({
       success: true,
       message: '자서전 단원이 생성되었으며 첫 번째 AI 질문이 준비되었습니다.',
-      data: newInterview,
+      data: {
+        interview_id: newInterview.interview_id,
+        user_id: newInterview.user_id,
+        chapter_name: newInterview.chapter_name,
+        created_at: newInterview.created_at,
+      },
       next_ai_question: firstAiQuestion,
     });
   })
@@ -229,7 +261,13 @@ router.get(
   asyncHandler(async (req, res) => {
     const myInterviews = store.interviews
       .filter((i) => i.user_id === req.user.user_id)
-      .sort((a, b) => a.interview_id - b.interview_id);
+      .sort((a, b) => a.interview_id - b.interview_id)
+      .map((i) => ({
+        interview_id: i.interview_id,
+        user_id: i.user_id,
+        chapter_name: i.chapter_name,
+        created_at: i.created_at,
+      }));
 
     res.status(200).json({
       success: true,
@@ -239,9 +277,87 @@ router.get(
 );
 
 /**
- * [ITV-02] 3. 단원별 AI 질문·사용자 답변 기록 저장 & 자서전 자동 갱신 (POST /api/interviews/:interview_id/questions)
- * - 대상 테이블 및 필드: interviewQs (question_id, interview_id, question_answer)
- * - 답변이 추가될 때마다 해당 단원의 문답들을 바탕으로 1인칭 자서전 초안(autobiography_text)을 자동 생성하여 함께 반환합니다.
+ * [ITV-02] 3. 자서전 본문 최종 확정 및 수정 저장 (POST /api/interviews/message)
+ * - 프론트엔드 AutobiographyEditPage.tsx / AutobiographyPage.tsx 의 저장 요청 처리
+ * - interview_id가 없으면 새 단원을 자동 생성하고, 있으면 기존 단원의 제목과 자서전 완성본을 갱신합니다.
+ */
+router.post(
+  '/message',
+  asyncHandler(async (req, res) => {
+    const { interview_id, chapter_name, user_answer } = req.body || {};
+
+    if (!user_answer || !String(user_answer).trim()) {
+      throw new HttpError(400, '저장할 자서전 본문 내용(user_answer)을 입력해 주세요.');
+    }
+
+    const trimmedContent = String(user_answer).trim();
+    const trimmedChapter =
+      chapter_name && String(chapter_name).trim()
+        ? String(chapter_name).trim().slice(0, 100)
+        : '나의 자서전';
+
+    let interview = null;
+    if (interview_id) {
+      interview = store.interviews.find(
+        (i) => i.interview_id === Number(interview_id) && i.user_id === req.user.user_id
+      );
+    }
+
+    if (!interview) {
+      const myInterviewCount = store.interviews.filter(
+        (i) => i.user_id === req.user.user_id
+      ).length;
+      interview = {
+        interview_id: myInterviewCount + 1,
+        user_id: req.user.user_id,
+        chapter_name: trimmedChapter,
+        created_at: new Date().toISOString(),
+        next_ai_question: '',
+        autobiography_text: trimmedContent,
+      };
+      store.interviews.push(interview);
+      reindexUserInterviews(req.user.user_id);
+    } else {
+      interview.chapter_name = trimmedChapter;
+      interview.autobiography_text = trimmedContent;
+    }
+
+    // 기존 [자서전 완성본] 레코드가 있으면 덮어쓰고, 없으면 새로 추가
+    let finalRecord = store.interviewQs.find(
+      (q) =>
+        q.interview_id === interview.interview_id &&
+        String(q.question_answer).startsWith('[자서전 완성본]')
+    );
+
+    if (finalRecord) {
+      finalRecord.question_answer = `${AUTOBIOGRAPHY_PREFIX}${trimmedContent}`;
+    } else {
+      finalRecord = {
+        question_id: store.interviewQs.length + 1,
+        interview_id: interview.interview_id,
+        question_answer: `${AUTOBIOGRAPHY_PREFIX}${trimmedContent}`,
+      };
+      store.interviewQs.push(finalRecord);
+      reindexInterviewQuestions();
+    }
+
+    saveStoreToDisk();
+
+    res.status(200).json({
+      success: true,
+      message: '자서전이 최종 확정되어 저장되었습니다.',
+      data: {
+        interview_id: interview.interview_id,
+        question_id: finalRecord.question_id,
+        chapter_name: interview.chapter_name,
+        autobiography_text: trimmedContent,
+      },
+    });
+  })
+);
+
+/**
+ * [ITV-02] 4. 단원별 AI 질문·사용자 답변 기록 저장 & 자서전 자동 갱신 (POST /api/interviews/:interview_id/questions)
  */
 router.post(
   '/:interview_id/questions',
@@ -275,32 +391,34 @@ router.post(
       const questionText =
         body.question && String(body.question).trim()
           ? String(body.question).trim()
-          : await generateNextAiQuestion(interview.chapter_name, existingQs);
+          : interview.next_ai_question ||
+            (await generateNextAiQuestion(interview.chapter_name, existingQs));
 
       combinedQuestionAnswer = `Q: ${questionText}\nA: ${answerText}`;
     }
 
     const newRecord = {
-      question_id: existingQs.length + 1,
+      question_id: store.interviewQs.length + 1,
       interview_id: interview.interview_id,
       question_answer: combinedQuestionAnswer,
     };
 
     store.interviewQs.push(newRecord);
-    reindexInterviewQuestions(interview.interview_id);
-    saveStoreToDisk();
+    reindexInterviewQuestions();
 
     const updatedQs = store.interviewQs.filter(
       (q) => q.interview_id === interview.interview_id
     );
-    const nextAiQuestion = await generateNextAiQuestion(
-      interview.chapter_name,
-      updatedQs
-    );
-    const autobiographyText = await buildAutobiographyFromQna(
-      interview.chapter_name,
-      updatedQs
-    );
+
+    // 답변이 새로 추가될 때만 AI 호출하여 다음 질문과 자서전 초안을 갱신 후 캐싱
+    const [nextAiQuestion, autobiographyText] = await Promise.all([
+      generateNextAiQuestion(interview.chapter_name, updatedQs),
+      buildAutobiographyFromQna(interview.chapter_name, updatedQs),
+    ]);
+
+    interview.next_ai_question = nextAiQuestion;
+    interview.autobiography_text = autobiographyText;
+    saveStoreToDisk();
 
     res.status(201).json({
       success: true,
@@ -313,7 +431,8 @@ router.post(
 );
 
 /**
- * [ITV-02] 4. 단원별 질문·답변 기록 및 자동 생성된 자서전 본문 조회 (GET /api/interviews/:interview_id/questions)
+ * [ITV-02] 5. 단원별 질문·답변 기록 및 자서전 본문 조회 (GET /api/interviews/:interview_id/questions)
+ * - 이미 생성/저장된 자서전 본문과 다음 AI 질문이 있으면 Groq API를 불필요하게 재호출하지 않고 즉시 반환합니다.
  */
 const getInterviewQuestionsHandler = asyncHandler(async (req, res) => {
   const interviewId = Number(req.params.interview_id);
@@ -329,14 +448,25 @@ const getInterviewQuestionsHandler = asyncHandler(async (req, res) => {
     .filter((q) => q.interview_id === interview.interview_id)
     .sort((a, b) => a.question_id - b.question_id);
 
-  const nextAiQuestion = await generateNextAiQuestion(
-    interview.chapter_name,
-    questions
-  );
-  const autobiographyText = await buildAutobiographyFromQna(
-    interview.chapter_name,
-    questions
-  );
+  let nextAiQuestion = interview.next_ai_question;
+  let autobiographyText = getSavedAutobiographyText(interview, questions);
+  let needsSave = false;
+
+  if (!nextAiQuestion) {
+    nextAiQuestion = await generateNextAiQuestion(interview.chapter_name, questions);
+    interview.next_ai_question = nextAiQuestion;
+    needsSave = true;
+  }
+
+  if (!autobiographyText && questions.length > 0) {
+    autobiographyText = await buildAutobiographyFromQna(interview.chapter_name, questions);
+    interview.autobiography_text = autobiographyText;
+    needsSave = true;
+  }
+
+  if (needsSave) {
+    saveStoreToDisk();
+  }
 
   res.status(200).json({
     success: true,
@@ -356,7 +486,7 @@ router.get('/:interview_id/questions', getInterviewQuestionsHandler);
 router.get('/:interview_id', getInterviewQuestionsHandler);
 
 /**
- * [ITV-01] 5. 자서전 단원 삭제 (DELETE /api/interviews/:interview_id)
+ * [ITV-01] 6. 자서전 단원 삭제 (DELETE /api/interviews/:interview_id)
  */
 router.delete(
   '/:interview_id',
@@ -376,8 +506,17 @@ router.delete(
     );
 
     reindexUserInterviews(req.user.user_id);
+    reindexInterviewQuestions();
+    saveStoreToDisk();
 
-    const remaining = store.interviews.filter((i) => i.user_id === req.user.user_id);
+    const remaining = store.interviews
+      .filter((i) => i.user_id === req.user.user_id)
+      .map((i) => ({
+        interview_id: i.interview_id,
+        user_id: i.user_id,
+        chapter_name: i.chapter_name,
+        created_at: i.created_at,
+      }));
 
     res.status(200).json({
       success: true,
@@ -386,5 +525,85 @@ router.delete(
     });
   })
 );
+
+/**
+ * [ITV-03] 7. 자서전 본문 및 단원 제목 최종 수정·확정 저장 (RESTful PUT/PATCH/POST 대응)
+ */
+const finalizeAutobiographyHandler = asyncHandler(async (req, res) => {
+  const interviewId = Number(req.params.interview_id);
+  const interview = store.interviews.find(
+    (i) => i.interview_id === interviewId && i.user_id === req.user.user_id
+  );
+
+  if (!interview) {
+    throw new HttpError(404, '해당 자서전 단원(interview_id)을 찾을 수 없습니다.');
+  }
+
+  const body = req.body || {};
+
+  // 1) 단원 제목(chapter_name 또는 title) 업데이트
+  const newTitle = body.chapter_name ?? body.title;
+  if (newTitle !== undefined && String(newTitle).trim()) {
+    const trimmedTitle = String(newTitle).trim();
+    if (trimmedTitle.length > 100) {
+      throw new HttpError(400, '자서전 단원명은 100자 이하로 입력해 주세요.');
+    }
+    interview.chapter_name = trimmedTitle;
+  }
+
+  // 2) 수정된 자서전 본문 저장 (프론트엔드 필드명 변형 모두 대응)
+  const finalText =
+    body.autobiography_text ??
+    body.user_answer ??
+    body.content ??
+    body.text ??
+    body.autobiography ??
+    '';
+
+  let finalRecord = null;
+  if (String(finalText).trim()) {
+    const trimmedContent = String(finalText).trim();
+    interview.autobiography_text = trimmedContent;
+
+    finalRecord = store.interviewQs.find(
+      (q) =>
+        q.interview_id === interview.interview_id &&
+        String(q.question_answer).startsWith('[자서전 완성본]')
+    );
+
+    if (finalRecord) {
+      finalRecord.question_answer = `${AUTOBIOGRAPHY_PREFIX}${trimmedContent}`;
+    } else {
+      finalRecord = {
+        question_id: store.interviewQs.length + 1,
+        interview_id: interview.interview_id,
+        question_answer: `${AUTOBIOGRAPHY_PREFIX}${trimmedContent}`,
+      };
+      store.interviewQs.push(finalRecord);
+      reindexInterviewQuestions();
+    }
+  }
+
+  saveStoreToDisk();
+
+  res.status(200).json({
+    success: true,
+    message: '자서전 수정 내용이 최종 확정되어 저장되었습니다.',
+    data: {
+      interview_id: interview.interview_id,
+      user_id: interview.user_id,
+      question_id: finalRecord ? finalRecord.question_id : null,
+      chapter_name: interview.chapter_name,
+      autobiography_text: interview.autobiography_text || '',
+    },
+  });
+});
+
+// 프론트엔드에서 호출할 수 있는 수정/확정 경로 일괄 등록
+router.put('/:interview_id', finalizeAutobiographyHandler);
+router.patch('/:interview_id', finalizeAutobiographyHandler);
+router.post('/:interview_id/finalize', finalizeAutobiographyHandler);
+router.put('/:interview_id/autobiography', finalizeAutobiographyHandler);
+router.post('/:interview_id/autobiography', finalizeAutobiographyHandler);
 
 module.exports = router;

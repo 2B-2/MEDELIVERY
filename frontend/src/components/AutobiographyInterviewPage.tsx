@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-const API_BASE_URL = 'http://3.26.210.69:4000/api';
+const API_BASE_URL = 'http://medelivery.duckdns.org';
 
 interface AutobiographyInterviewPageProps {
   onLogout: () => void;

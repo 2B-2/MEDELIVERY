@@ -20,7 +20,7 @@ const ROUTES = {
   profile: '/profile',
 } as const;
 
-const API_BASE_URL = 'http://3.26.210.69:4000/api';
+const API_BASE_URL = 'http://medelivery.duckdns.org/api';
 const DRAFT_STORAGE_KEY = 'medelivery_diary_draft';
 const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
 
@@ -35,6 +35,8 @@ interface DiaryItem {
   user_id: number;
   title: string;
   content: string;
+  image_url?: string | null;
+  image?: string | null;
   created_at: string;
 }
 
@@ -73,6 +75,34 @@ function formatRecentDateLabel(dateString: string, todayKey: string): string {
   }
 
   return `${date.getMonth() + 1}월 ${date.getDate()}일`;
+}
+
+// 이미지 파일을 웹 전송에 적합한 크기(최대 가로 1200px)의 Base64 Data URL로 변환
+function compressImageToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('이미지 파일을 읽지 못했습니다.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('유효하지 않은 이미지 형식입니다.'));
+      img.onload = () => {
+        const maxWidth = 1200;
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 export default function DiaryWritePage({ onLogout, onNavigate }: DiaryWritePageProps) {
@@ -270,8 +300,8 @@ export default function DiaryWritePage({ onLogout, onNavigate }: DiaryWritePageP
     });
   };
 
-  // 이미지 파일 유효성 검사 및 미리보기 처리 (최대 10MB)
-  const processImageFile = (file: File) => {
+  // 이미지 파일 유효성 검사, 압축 및 미리보기 처리 (최대 10MB)
+  const processImageFile = async (file: File) => {
     if (!file.type.startsWith('image/')) {
       alert('이미지 파일(JPG, PNG, WEBP 등)만 첨부할 수 있습니다.');
       return;
@@ -281,29 +311,33 @@ export default function DiaryWritePage({ onLogout, onNavigate }: DiaryWritePageP
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setPreviewImage(reader.result);
-        setImageFileName(file.name);
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressedDataUrl = await compressImageToDataUrl(file);
+      setPreviewImage(compressedDataUrl);
+      setImageFileName(file.name);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : '이미지 처리 중 오류가 발생했습니다.');
+    }
   };
 
   const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) processImageFile(file);
+    if (file) {
+      void processImageFile(file);
+    }
+    e.target.value = '';
   };
 
   const handleDrop = (e: DragEvent<HTMLLabelElement>) => {
     e.preventDefault();
     setIsDragging(false);
     const file = e.dataTransfer.files?.[0];
-    if (file) processImageFile(file);
+    if (file) {
+      void processImageFile(file);
+    }
   };
 
-  // 일기 저장 (MEM-01: POST /api/diaries)
+  // 일기 저장 (MEM-01: POST /api/diaries — 첨부 사진 image_url 함께 전송)
   const handleSaveDiary = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
 
@@ -346,6 +380,7 @@ export default function DiaryWritePage({ onLogout, onNavigate }: DiaryWritePageP
           title: title.trim(),
           content: content.trim(),
           created_at: createdAtIso,
+          ...(previewImage ? { image_url: previewImage } : {}),
         }),
       });
 
@@ -367,7 +402,7 @@ export default function DiaryWritePage({ onLogout, onNavigate }: DiaryWritePageP
       alert('일기가 저장되었습니다.');
       goToRoute(ROUTES.diaryList, '일기장 전체보기');
     } catch {
-      alert('서버(http://3.26.210.69:4000)에 연결할 수 없어 일기를 저장하지 못했습니다.');
+      alert('서버에 연결할 수 없어 일기를 저장하지 못했습니다.');
     } finally {
       setIsSaving(false);
     }
@@ -375,6 +410,7 @@ export default function DiaryWritePage({ onLogout, onNavigate }: DiaryWritePageP
 
   const todayKey = toDateKey(today);
   const selectedKey = toDateKey(selectedDate);
+  const previewDiaryImage = previewDiary?.image_url || previewDiary?.image || null;
 
   return (
     <div className="min-h-screen w-full bg-[#FAF6F0] text-[#2C221A] flex flex-col font-['Noto_Sans_KR',sans-serif]">
@@ -824,7 +860,7 @@ export default function DiaryWritePage({ onLogout, onNavigate }: DiaryWritePageP
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[520px] bg-[#FAF6F0] border border-[#E8E1D9] rounded-3xl p-7 shadow-xl"
+            className="w-full max-w-[520px] bg-[#FAF6F0] border border-[#E8E1D9] rounded-3xl p-7 shadow-xl max-h-[85vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between mb-3">
               <span className="text-xs font-semibold text-[#9B7348]">
@@ -841,6 +877,15 @@ export default function DiaryWritePage({ onLogout, onNavigate }: DiaryWritePageP
             <h3 className="font-['Noto_Serif_KR',serif] text-xl font-bold text-[#2C221A] pb-3 mb-4 border-b border-[#E8E1D9]">
               {previewDiary.title}
             </h3>
+            {previewDiaryImage && (
+              <div className="mb-4 rounded-2xl overflow-hidden border border-[#E8E1D9] bg-white">
+                <img
+                  src={previewDiaryImage}
+                  alt={previewDiary.title}
+                  className="w-full max-h-72 object-contain bg-[#F7F2EA]"
+                />
+              </div>
+            )}
             <p className="text-sm text-[#3E2D1E] leading-7 whitespace-pre-wrap mb-6">
               {previewDiary.content}
             </p>

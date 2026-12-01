@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import LandingPage from './components/LandingPage';
 import LoginPage from './components/LoginPage';
 import MainPage from './components/MainPage';
 import DiaryWritePage from './components/DiaryWritePage';
@@ -12,9 +13,9 @@ import ProfilePage from './components/ProfilePage';
 import ProfileEditPage from './components/ProfileEditPage';
 import RecipientArchivePage from './components/RecipientArchivePage';
 
-const API_BASE_URL = 'http://3.26.210.69:4000/api';
+const API_BASE_URL = 'http://medelivery.duckdns.org';
 
-const PUBLIC_ROUTES = ['/login', '/recipient-archive'];
+const PUBLIC_ROUTES = ['/', '/login', '/recipient-archive'];
 
 function getInitialRoute(): string {
   const path = window.location.pathname;
@@ -24,10 +25,13 @@ function getInitialRoute(): string {
     return '/recipient-archive';
   }
 
+  // 비로그인 상태일 때: 첫 접속('/')은 비로그인 첫 화면(LandingPage)으로 진입
   if (!token) {
-    return '/login';
+    if (path === '/login') return '/login';
+    return '/';
   }
 
+  // 로그인 상태일 때: '/', '/login' 접속 시 메인 아카이브('/main')로 이동
   if (!path || path === '/' || path === '/login') {
     return '/main';
   }
@@ -47,7 +51,7 @@ function App() {
 
   useEffect(() => {
     const handlePopState = () => {
-      const currentPath = window.location.pathname || '/main';
+      const currentPath = window.location.pathname || '/';
       const token = localStorage.getItem('accessToken');
       if (!token && !PUBLIC_ROUTES.includes(currentPath)) {
         setRoute('/login');
@@ -77,8 +81,16 @@ function App() {
 
     localStorage.removeItem('accessToken');
     localStorage.removeItem('user');
-    navigate('/login');
+    navigate('/');
   };
+
+  if (route === '/') {
+    const token = localStorage.getItem('accessToken');
+    if (!token) {
+      return <LandingPage onNavigate={navigate} />;
+    }
+    return <MainPage onLogout={handleLogout} onNavigate={navigate} />;
+  }
 
   if (route === '/login') {
     return <LoginPage onLoginSuccess={() => navigate('/main')} />;
@@ -109,12 +121,19 @@ function App() {
     );
   }
 
+  if (route === '/interviews/edit') {
+    return (
+      <AutobiographyEditPage
+        onLogout={handleLogout}
+        onNavigate={navigate}
+      />
+    );
+  }
+
   if (route === '/interviews') {
     return <AutobiographyPage onLogout={handleLogout} onNavigate={navigate} />;
   }
-  if (route === '/interviews/edit') {
-  return <AutobiographyEditPage onLogout={handleLogout} onNavigate={navigate}/>;
-  }
+
   if (route === '/profile/edit') {
     return <ProfileEditPage onLogout={handleLogout} onNavigate={navigate} />;
   }

@@ -74,7 +74,7 @@ interface MainPageProps {
   onNavigate?: (path: string) => void;
 }
 
-const API_BASE_URL = 'http://3.26.210.69:4000/api';
+const API_BASE_URL = 'http://medelivery.duckdns.org';
 
 function formatDate(dateString: string): string {
   const date = new Date(dateString);

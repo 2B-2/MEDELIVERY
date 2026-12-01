@@ -17,29 +17,42 @@ function toDateString(isoStr) {
 }
 
 /**
+ * 프론트엔드에서 넘어오는 다양한 이미지 필드명 통합 추출 헬퍼
+ */
+function extractImageValue(body = {}) {
+  const candidates = [
+    body.image_url,
+    body.image,
+    body.photo_url,
+    body.photo,
+    body.img,
+    body.picture,
+    body.attachment,
+    Array.isArray(body.images) ? body.images[0] : undefined,
+  ];
+  const found = candidates.find((v) => v !== undefined && v !== null && String(v).trim() !== '');
+  return found ? String(found).trim() : null;
+}
+
+/**
  * 일기 번호(diary_id) 재정렬 헬퍼
- * - 중간 번호(예: 2번) 일기가 삭제되면 뒤에 있던 일기들의 번호(diary_id)를 1부터 빈틈없이 하나씩 앞당깁니다.
- * - 다음 생성될 일기 번호(seq.diary_id)도 현재 마지막 일기 번호 + 1로 자동 조정합니다.
  */
 function reindexUserDiaries(userId) {
-  // 해당 사용자의 일기들을 작성 순서대로 1번부터 다시 번호 부여
   const userDiaries = store.diaries.filter((d) => d.user_id === userId);
   userDiaries.forEach((diary, idx) => {
     diary.diary_id = idx + 1;
   });
-  // 다음 일기 번호 시퀀스도 현재 일기 개수 + 1로 맞춤
   seq.diary_id = userDiaries.length + 1;
 }
 
 /**
  * [MEM-01] 1. 일기 작성 및 저장 (POST /api/diaries)
- * - 대상 테이블 및 필드: diaries (diary_id, user_id, title, content, created_at)
- * - 작성 시 적은 제목(title) 그대로 저장, 수정 날짜(updated_at)는 사용하지 않음
  */
 router.post(
   '/',
   asyncHandler(async (req, res) => {
-    const { title, content, created_at } = req.body || {};
+    const body = req.body || {};
+    const { title, content, created_at } = body;
 
     if (!title || !content || !String(title).trim() || !String(content).trim()) {
       throw new HttpError(400, '일기 제목(title)과 본문(content)을 모두 입력해 주세요.');
@@ -59,14 +72,15 @@ router.post(
     }
 
     const myDiaryCount = store.diaries.filter((d) => d.user_id === req.user.user_id).length;
+    const imageValue = extractImageValue(body);
 
-    // DB 설계서 5개 컬럼 엄격 준수: diary_id, user_id, title, content, created_at
     const newDiary = {
       diary_id: myDiaryCount + 1,
       user_id: req.user.user_id,
       title: trimmedTitle,
       content: String(content).trim(),
       created_at: createdAtIso,
+      ...(imageValue ? { image_url: imageValue, image: imageValue } : {}),
     };
 
     store.diaries.push(newDiary);
@@ -83,8 +97,6 @@ router.post(
 
 /**
  * [MEM-02] 2. 내 일기 목록 조회 - 날짜별 보기 지원 (GET /api/diaries)
- * - 쿼리 파라미터 없이 호출 시: 전체 내 일기를 반환
- * - ?date=YYYY-MM-DD (또는 ?date=YYYY-MM) 전달 시: 해당 날짜(또는 월)에 작성된 일기만 필터링하여 반환
  */
 router.get(
   '/',
@@ -93,7 +105,6 @@ router.get(
 
     let myDiaries = store.diaries.filter((d) => d.user_id === req.user.user_id);
 
-    // 날짜별 보기 필터링 (?date=2026-11-17 또는 ?date=2026-11)
     if (date && String(date).trim()) {
       const filterDate = String(date).trim();
       myDiaries = myDiaries.filter((d) => {
@@ -102,7 +113,6 @@ router.get(
       });
     }
 
-    // 일기 번호(diary_id) 순서대로 정렬
     myDiaries.sort((a, b) => a.diary_id - b.diary_id);
 
     res.status(200).json({
@@ -136,7 +146,6 @@ router.get(
 
 /**
  * [MEM-02] 4. 일기 수정 (PUT /api/diaries/:diary_id)
- * - 수정 날짜(updated_at)는 따로 기록하거나 표기하지 않고 최초 작성일(created_at)만 그대로 유지
  */
 router.put(
   '/:diary_id',
@@ -150,7 +159,8 @@ router.put(
       throw new HttpError(404, '수정할 일기를 찾을 수 없습니다.');
     }
 
-    const { title, content } = req.body || {};
+    const body = req.body || {};
+    const { title, content } = body;
 
     if (title !== undefined) {
       const trimmedTitle = String(title).trim();
@@ -171,6 +181,23 @@ router.put(
       diary.content = trimmedContent;
     }
 
+    // 사진 수정 또는 삭제 처리
+    const hasImageField = ['image_url', 'image', 'photo_url', 'photo', 'img', 'images'].some(
+      (key) => key in body
+    );
+    if (hasImageField) {
+      const updatedImage = extractImageValue(body);
+      if (updatedImage) {
+        diary.image_url = updatedImage;
+        diary.image = updatedImage;
+      } else {
+        delete diary.image_url;
+        delete diary.image;
+      }
+    }
+
+    saveStoreToDisk();
+
     res.status(200).json({
       success: true,
       message: '일기가 수정되었습니다.',
@@ -181,7 +208,6 @@ router.put(
 
 /**
  * [MEM-02] 5. 일기 삭제 (DELETE /api/diaries/:diary_id)
- * - 삭제 후 남아 있는 일기들의 번호(diary_id)를 1번부터 하나씩 앞당겨 자동 재정렬합니다.
  */
 router.delete(
   '/:diary_id',
@@ -196,9 +222,8 @@ router.delete(
     }
 
     store.diaries.splice(index, 1);
-
-    // 중간 일기 삭제 시 뒤의 일기 번호들을 하나씩 앞당김
     reindexUserDiaries(req.user.user_id);
+    saveStoreToDisk();
 
     const remainingDiaries = store.diaries.filter((d) => d.user_id === req.user.user_id);
 

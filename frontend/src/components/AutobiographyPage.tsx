@@ -22,7 +22,7 @@ const IMPLEMENTED_ROUTES: string[] = [
   ROUTES.profile,
 ];
 
-const API_BASE_URL = 'http://3.26.210.69:4000/api';
+const API_BASE_URL = 'http://medelivery.duckdns.org';
 
 interface UserProfile {
   user_id: number;
