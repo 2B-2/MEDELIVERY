@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-const API_BASE_URL = 'http://medelivery.duckdns.org';
+const API_BASE_URL = 'http://medelivery.duckdns.org/api';
 
 const ROUTES = {
   main: '/main',

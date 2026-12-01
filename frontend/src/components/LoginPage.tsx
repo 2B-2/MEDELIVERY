@@ -6,7 +6,7 @@ interface LoginPageProps {
   onLoginSuccess: () => void;
 }
 
-const API_BASE_URL = 'http://medelivery.duckdns.org';
+const API_BASE_URL = 'http://medelivery.duckdns.org/api';
 
 export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
   const [userId, setUserId] = useState('');

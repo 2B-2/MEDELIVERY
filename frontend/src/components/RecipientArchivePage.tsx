@@ -30,7 +30,7 @@ const IMPLEMENTED_ROUTES: string[] = [
   ROUTES.recipientArchive,
 ];
 
-const API_BASE_URL = 'http://medelivery.duckdns.org';
+const API_BASE_URL = 'http://medelivery.duckdns.org/api';
 
 // 수신자 보안 열람용 정해진 6자리 초대 코드
 const VALID_INVITE_CODE = '123456';

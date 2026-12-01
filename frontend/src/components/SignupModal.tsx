@@ -5,7 +5,7 @@ interface SignupModalProps {
   onClose: () => void;
 }
 
-const API_BASE_URL = 'http://medelivery.duckdns.org';
+const API_BASE_URL = 'http://medelivery.duckdns.org/api';
 const DEADMAN_DAY_OPTIONS = [14, 30, 60, 90] as const;
 
 export default function SignupModal({ isOpen, onClose }: SignupModalProps) {

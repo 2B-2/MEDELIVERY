@@ -13,7 +13,7 @@ import ProfilePage from './components/ProfilePage';
 import ProfileEditPage from './components/ProfileEditPage';
 import RecipientArchivePage from './components/RecipientArchivePage';
 
-const API_BASE_URL = 'http://medelivery.duckdns.org';
+const API_BASE_URL = 'http://medelivery.duckdns.org/api';
 
 const PUBLIC_ROUTES = ['/', '/login', '/recipient-archive'];
 

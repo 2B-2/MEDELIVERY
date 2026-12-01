@@ -21,7 +21,7 @@ const IMPLEMENTED_ROUTES: string[] = [
   ROUTES.profile,
 ];
 
-const API_BASE_URL = 'http://medelivery.duckdns.org';
+const API_BASE_URL = 'http://medelivery.duckdns.org/api';
 
 // API 명세서 v2.0 기준 타입 정의 (CAP-02: time_capsules)
 interface UserProfile {
