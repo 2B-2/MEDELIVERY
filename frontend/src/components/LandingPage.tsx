@@ -1,3 +1,7 @@
+import { useEffect, useState } from 'react';
+
+const API_BASE_URL = 'http://medelivery.duckdns.org/api';
+
 interface LandingPageProps {
   onNavigate: (path: string) => void;
 }
@@ -70,7 +74,67 @@ const PREVIEW_CARDS: PreviewArchiveCard[] = [
 ];
 
 export default function LandingPage({ onNavigate }: LandingPageProps) {
+  const [isServerConnected, setIsServerConnected] = useState<boolean | null>(null);
+
+  // 백엔드 API 연동: 서버 연결 확인 및 저장된 로그인 토큰 유효성 검증
+  useEffect(() => {
+    const controller = new AbortController();
+
+    const syncBackendSession = async () => {
+      const token = localStorage.getItem('accessToken');
+
+      // 1. 기존 토큰이 있으면 백엔드에 유효성 검증 후 유효 시 메인으로 이동
+      if (token) {
+        try {
+          const authRes = await fetch(`${API_BASE_URL}/diaries`, {
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            signal: controller.signal,
+          });
+
+          if (authRes.ok) {
+            setIsServerConnected(true);
+            onNavigate('/main');
+            return;
+          }
+
+          if (authRes.status === 401) {
+            localStorage.removeItem('accessToken');
+            localStorage.removeItem('user');
+          }
+          setIsServerConnected(true);
+        } catch {
+          if (!controller.signal.aborted) {
+            setIsServerConnected(false);
+          }
+        }
+        return;
+      }
+
+      // 2. 비로그인 상태일 때 백엔드 헬스체크 API 호출
+      try {
+        const healthRes = await fetch(`${API_BASE_URL}/health`, {
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted) {
+          setIsServerConnected(healthRes.ok);
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setIsServerConnected(false);
+        }
+      }
+    };
+
+    void syncBackendSession();
+
+    return () => controller.abort();
+  }, [onNavigate]);
+
   const goToLogin = () => {
+    window.history.pushState({}, '', '/login');
     onNavigate('/login');
   };
 
@@ -190,10 +254,18 @@ export default function LandingPage({ onNavigate }: LandingPageProps) {
         {/* 상단 배너 ('로그인 시 이용 가능' 안내 및 클릭 시 로그인 이동) */}
         <section className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#EFE3D2] via-[#F4EAE0] to-[#EADBC8] border border-[#E5D8C6] p-7 sm:p-10 mb-10 shadow-2xs">
           <div className="max-w-xl">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FAF6F0]/90 border border-[#DFD1BE] text-[11px] font-semibold text-[#9B7348] mb-3">
-              <span>🔒</span>
-              <span>로그인 시 이용 가능</span>
-            </span>
+            <div className="flex flex-wrap items-center gap-2 mb-3">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FAF6F0]/90 border border-[#DFD1BE] text-[11px] font-semibold text-[#9B7348]">
+                <span>🔒</span>
+                <span>로그인 시 이용 가능</span>
+              </span>
+
+              {isServerConnected === false && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FCEEEA] border border-[#F3D1C8] text-[11px] font-medium text-[#A84A3A]">
+                  서버 연결 점검 중
+                </span>
+              )}
+            </div>
 
             <h1 className="font-['Noto_Serif_KR',serif] text-2xl sm:text-[30px] font-bold text-[#2C221A] leading-snug mb-2.5">
               로그인 시 이용 가능합니다.
