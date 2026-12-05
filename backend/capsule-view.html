@@ -467,6 +467,57 @@
       document.getElementById('viewAuthor').textContent = `보낸 사람: ${d.author_name}`;
       document.getElementById('viewOpenDate').textContent = `개봉 지정일: ${new Date(d.open_date).toLocaleString('ko-KR')}`;
       document.getElementById('viewMessage').textContent = d.message;
+      const oldPhotos = document.getElementById('diaryPhotosContainer');
+      if (oldPhotos) oldPhotos.remove();
+      const mediaItems = [];
+      if (Array.isArray(d.diaries)) {
+        d.diaries.forEach(item => {
+          const imgs = Array.isArray(item?.images) && item.images.length > 0 ? item.images : (item && (item.image_url || item.photo_url || item.media_url) ? [item.image_url || item.photo_url || item.media_url] : []);
+          imgs.forEach((src, idx) => {
+            if (src) mediaItems.push({ label: "🎁 타임캡슐 첨부 사진 · " + (item.title || "") + (imgs.length > 1 ? " (" + (idx + 1) + ")" : ""), src });
+          });
+          const imgSrc = null;
+          if (imgSrc) mediaItems.push({ label: "📷 일기 첨부 사진 · " + (item.title || ""), src: imgSrc });
+        });
+      }
+      if (Array.isArray(d.capsules)) {
+        d.capsules.forEach(item => {
+          const imgSrc = item && (item.image_url || item.photo_url || item.media_url);
+          if (imgSrc) mediaItems.push({ label: "🎁 타임캡슐 첨부 사진 · " + (item.title || ""), src: imgSrc });
+        });
+      }
+      const singleImg = d.image_url || d.photo_url || d.media_url;
+      if (!Array.isArray(d.capsules) && singleImg) {
+        mediaItems.push({ label: "🎁 타임캡슐 첨부 사진 · " + (d.title || ""), src: singleImg });
+      }
+      if (mediaItems.length > 0) {
+        const box = document.createElement('div');
+        box.id = 'diaryPhotosContainer';
+        box.style.marginTop = '18px';
+        box.style.paddingTop = '14px';
+        box.style.borderTop = '1px dashed #D8CFC2';
+        mediaItems.forEach(item => {
+          const wrap = document.createElement('div');
+          wrap.style.marginBottom = '14px';
+          const cap = document.createElement('div');
+          cap.textContent = item.label;
+          cap.style.fontSize = '12.5px';
+          cap.style.fontWeight = '700';
+          cap.style.color = '#7A5734';
+          cap.style.marginBottom = '6px';
+          const img = document.createElement('img');
+          img.src = item.src;
+          img.alt = item.label;
+          img.style.maxWidth = '100%';
+          img.style.borderRadius = '12px';
+          img.style.border = '1px solid #E5DCCF';
+          img.style.display = 'block';
+          wrap.appendChild(cap);
+          wrap.appendChild(img);
+          box.appendChild(wrap);
+        });
+        document.getElementById('viewMessage').after(box);
+      }
       document.getElementById('viewFirstVisited').textContent = new Date(d.first_visited_at).toLocaleString('ko-KR');
       document.getElementById('viewExpiresAt').textContent = new Date(d.expires_at).toLocaleString('ko-KR');
       document.getElementById('expiryTimer').textContent = `남은 열람 기간: D-${d.remaining_days}`;

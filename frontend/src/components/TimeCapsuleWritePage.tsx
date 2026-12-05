@@ -223,6 +223,8 @@ export default function TimeCapsuleWritePage({
           title: title.trim(),
           message: message.trim(),
           open_date: isoOpenDate,
+          images: attachedImages.map((img: any) => img.previewUrl || img.dataUrl || img.url || img),
+          image_url: (attachedImages[0] as any)?.previewUrl || (attachedImages[0] as any)?.dataUrl || (attachedImages[0] as any)?.url || (typeof attachedImages[0] === "string" ? attachedImages[0] : null),
         }),
       });
 

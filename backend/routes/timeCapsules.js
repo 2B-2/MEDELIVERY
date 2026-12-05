@@ -192,6 +192,8 @@ router.post(
             first_visited_at: deadmanUser.archive_first_visited_at,
             expires_at: deadmanUser.archive_expires_at,
             remaining_days: remainingDays,
+            diaries: diaries,
+            capsules: capsules,
           },
         });
       }
@@ -419,7 +421,7 @@ router.use(authenticate);
 router.post(
   '/',
   asyncHandler(async (req, res) => {
-    const { title, message, open_date, recipient_email } = req.body || {};
+    const { title, message, open_date, recipient_email, images, image_url } = req.body || {};
 
     if (!title || !message || !open_date) {
       throw new HttpError(400, '제목(title), 전달 메시지(message), 개봉 지정일(open_date)을 모두 입력해주세요.');
@@ -438,6 +440,8 @@ router.post(
       open_date: parsedDate.toISOString(),
       is_opened: false,
       recipient_email: recipient_email ? String(recipient_email).trim() : null,
+      images: Array.isArray(images) ? images : (image_url ? [image_url] : []),
+      image_url: image_url || (Array.isArray(images) && images[0] ? images[0] : null),
       access_code: null,
       code_generated_at: null,
       first_visited_at: null,
