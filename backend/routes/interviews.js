@@ -8,7 +8,7 @@ const router = express.Router();
 router.use(authenticate);
 
 const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
-const VERTEX_EXPRESS_BASE_URL = 'https://aiplatform.googleapis.com/v1/publishers/google/models';
+const VERTEX_EXPRESS_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 const AUTOBIOGRAPHY_PREFIX = '[자서전 완성본]\n';
 
 /**
@@ -19,7 +19,7 @@ const AUTOBIOGRAPHY_PREFIX = '[자서전 완성본]\n';
 async function callGeminiChat({
   systemPrompt,
   userPrompt,
-  model = 'gemini-2.5-flash',
+  model = 'gemini-3.5-flash-lite',
   temperature = 0.7,
 }) {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -81,7 +81,7 @@ async function generateNextAiQuestion(chapterName, previousQuestions = []) {
     try {
       const historyText = pureQna.map((q) => q.question_answer).join('\n\n');
       const aiText = await callGeminiChat({
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.5-flash-lite',
         temperature: 0.7,
         systemPrompt:
           '당신은 사용자의 인생 이야기를 따뜻하고 깊이 있게 이끌어내는 자서전 인터뷰어입니다. 반드시 자연스러운 한국어로만 답변하며, "Q:" 같은 접두사나 부가 설명 없이 질문 한두 문장만 출력하세요.',
@@ -132,7 +132,7 @@ async function buildAutobiographyFromQna(chapterName, questions = []) {
     try {
       const historyText = pureQna.map((q) => q.question_answer).join('\n\n');
       const story = await callGeminiChat({
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.5-flash-lite',
         temperature: 0.75,
         systemPrompt:
           '당신은 인터뷰 기록을 바탕으로 감동적인 자서전을 집필하는 전문 작가입니다. 반드시 유려한 한국어 1인칭("나") 시점 산문(2~3문단)으로만 작성하고, 불필요한 머리말이나 해설은 붙이지 마세요.',
