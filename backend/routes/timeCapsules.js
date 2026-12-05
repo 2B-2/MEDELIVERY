@@ -15,7 +15,11 @@ const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
  * 1) 개봉일(open_date) 도래 시 6자리 특수문자 포함 보안 초대 코드 발급 및 이메일 발송 처리
  * 2) 첫 수신자 방문 시각(first_visited_at) 기준 14일 경과 시 타임캡슐 자동 삭제 처리
  */
-async function processTimeCapsuleLifecycle(baseUrl = 'http://localhost:4000') {
+const DEFAULT_BASE_URL = (
+  process.env.PUBLIC_BASE_URL || 'http://medelivery.duckdns.org'
+).replace(/\/+$/, '');
+
+async function processTimeCapsuleLifecycle(baseUrl = DEFAULT_BASE_URL) {
   const now = new Date();
   const dispatchedList = [];
   const expiredCapsuleIds = [];
@@ -98,7 +102,9 @@ async function processTimeCapsuleLifecycle(baseUrl = 'http://localhost:4000') {
 router.post(
   '/unlock',
   asyncHandler(async (req, res) => {
-    const baseUrl = `${req.protocol}://${req.get('host')}`;
+    const baseUrl = (
+      process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`
+    ).replace(/\/+$/, '');
     await processTimeCapsuleLifecycle(baseUrl);
 
     const { access_code, capsule_id } = req.body || {};
@@ -249,7 +255,9 @@ router.post(
 router.post(
   '/dispatch-codes',
   asyncHandler(async (req, res) => {
-    const baseUrl = `${req.protocol}://${req.get('host')}`;
+    const baseUrl = (
+      process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`
+    ).replace(/\/+$/, '');
     const { force_capsule_id, simulate_expired_capsule_id } = req.body || {};
 
     if (force_capsule_id) {
@@ -311,7 +319,9 @@ router.post(
 router.post(
   '/send-test-email',
   asyncHandler(async (req, res) => {
-    const baseUrl = `${req.protocol}://${req.get('host')}`;
+    const baseUrl = (
+      process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`
+    ).replace(/\/+$/, '');
     const { to_email, smtp_service, smtp_user, smtp_pass } = req.body || {};
 
     // 입력칸이 비어 있으면 이전 잘못된 SMTP 설정도 함께 초기화!
@@ -436,7 +446,9 @@ router.post(
 
     store.time_capsules.push(newCapsule);
 
-    const baseUrl = `${req.protocol}://${req.get('host')}`;
+    const baseUrl = (
+      process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`
+    ).replace(/\/+$/, '');
     const { dispatchedList } = await processTimeCapsuleLifecycle(baseUrl);
     const firstNotif = dispatchedList[0]
       ? (({ email_html, ...rest }) => rest)(dispatchedList[0])
@@ -464,7 +476,9 @@ router.post(
 router.get(
   '/',
   asyncHandler(async (req, res) => {
-    const baseUrl = `${req.protocol}://${req.get('host')}`;
+    const baseUrl = (
+      process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`
+    ).replace(/\/+$/, '');
     await processTimeCapsuleLifecycle(baseUrl);
 
     const myCapsules = store.time_capsules
@@ -494,7 +508,9 @@ router.get(
 router.get(
   '/:capsule_id',
   asyncHandler(async (req, res) => {
-    const baseUrl = `${req.protocol}://${req.get('host')}`;
+    const baseUrl = (
+      process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`
+    ).replace(/\/+$/, '');
     await processTimeCapsuleLifecycle(baseUrl);
 
     const capsuleId = Number(req.params.capsule_id);

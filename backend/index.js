@@ -20,6 +20,10 @@ const {
 
 const app = express();
 const PORT = process.env.PORT || 4000;
+const PUBLIC_BASE_URL = (
+  process.env.PUBLIC_BASE_URL || 'http://medelivery.duckdns.org'
+).replace(/\/+$/, '');
+const ENABLE_DEV_ENDPOINTS = process.env.ENABLE_DEV_ENDPOINTS === 'true';
 
 const corsOrigin = process.env.CORS_ORIGIN
   ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim())
@@ -61,8 +65,14 @@ app.get('/health', (req, res) => {
   res.status(200).json({ status: 'ok', service: 'MEDELIVERY Backend API' });
 });
 
-// 현재 디스크(.medelivery-data.json)에 저장된 전체 데이터 요약 조회
+// 현재 디스크(.medelivery-data.json)에 저장된 전체 데이터 요약 조회 (개발 모드 전용)
 app.get('/api/store-status', (req, res) => {
+  if (!ENABLE_DEV_ENDPOINTS) {
+    return res.status(403).json({
+      success: false,
+      error: { status: 403, message: '운영 환경에서는 비활성화된 엔드포인트입니다.' },
+    });
+  }
   res.status(200).json({
     success: true,
     counts: {
@@ -82,8 +92,14 @@ app.get('/api/store-status', (req, res) => {
   });
 });
 
-// 테스트용 전체 데이터 1초 초기화 API (POST /api/reset-store)
+// 테스트용 전체 데이터 1초 초기화 API (개발 모드 전용)
 app.post('/api/reset-store', (req, res) => {
+  if (!ENABLE_DEV_ENDPOINTS) {
+    return res.status(403).json({
+      success: false,
+      error: { status: 403, message: '운영 환경에서는 비활성화된 엔드포인트입니다.' },
+    });
+  }
   resetStore();
   res.status(200).json({
     success: true,
@@ -145,8 +161,8 @@ app.get(/^(?!\/api).*/, (req, res) => {
 /* 자동 스케줄러 (10초마다 타임캡슐 개봉일 & 데드맨 스위치 미접속 감지 및 이메일 발송) */
 /* ------------------------------------------------------------------ */
 setInterval(() => {
-  processTimeCapsuleLifecycle(`http://localhost:${PORT}`);
-  processDeadmanSwitchLifecycle(`http://localhost:${PORT}`);
+  processTimeCapsuleLifecycle(PUBLIC_BASE_URL);
+  processDeadmanSwitchLifecycle(PUBLIC_BASE_URL);
 }, 10 * 1000);
 
 /* ------------------------------------------------------------------ */

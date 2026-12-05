@@ -6,7 +6,7 @@ const {
   generateSixCharInviteCode,
   saveStoreToDisk,
 } = require('../db/store');
-const { HttpError, asyncHandler } = require('../middleware/auth');
+const { HttpError, asyncHandler, authenticate } = require('../middleware/auth');
 const { sendTimeCapsuleInviteEmail } = require('../utils/mailer');
 
 const router = express.Router();
@@ -19,8 +19,12 @@ const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
  * 2) 현재 시각 - last_active_at >= inactivity_days 인 미접속 사용자를 감지하여
  *    6자리 특수문자 보안 코드(users.access_code)를 생성하고 Nodemailer로 이메일 자동 발송!
  */
+const DEFAULT_BASE_URL = (
+  process.env.PUBLIC_BASE_URL || 'http://medelivery.duckdns.org'
+).replace(/\/+$/, '');
+
 async function processDeadmanSwitchLifecycle(
-  baseUrl = 'http://localhost:4000',
+  baseUrl = DEFAULT_BASE_URL,
   options = {}
 ) {
   const { targetAccountId, forceTrigger, simulateExpiredAccountId } = options;
@@ -132,19 +136,24 @@ async function processDeadmanSwitchLifecycle(
  */
 router.post(
   '/check',
+  authenticate,
   asyncHandler(async (req, res) => {
-    const baseUrl = `${req.protocol}://${req.get('host')}`;
-    const { account_id, force, simulate_expired_account_id, to_email } = req.body || {};
+    const baseUrl =
+      (process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`).replace(
+        /\/+$/,
+        ''
+      );
+    const { force, simulate_expired_account_id, to_email } = req.body || {};
+    // 보안: 로그인한 본인 계정에 대해서만 데드맨 스위치 점검/시연 발동 허용
+    const account_id = req.user.account_id;
 
     // 테스트 시 수신 이메일을 지정한 경우 해당 유저의 emergency_contact에 반영하고 재발송 허용
-    if (account_id && force) {
-      const targetUser = store.users.find((u) => u.account_id === account_id);
-      if (targetUser) {
-        if (to_email && String(to_email).trim()) {
-          targetUser.emergency_contact = String(to_email).trim();
-        }
-        targetUser.deadman_notified = false;
+    if (force) {
+      const targetUser = req.user;
+      if (to_email && String(to_email).trim()) {
+        targetUser.emergency_contact = String(to_email).trim();
       }
+      targetUser.deadman_notified = false;
     }
 
     const { triggeredList, expiredAccounts } = await processDeadmanSwitchLifecycle(
@@ -152,7 +161,8 @@ router.post(
       {
         targetAccountId: account_id,
         forceTrigger: Boolean(force),
-        simulateExpiredAccountId: simulate_expired_account_id,
+        simulateExpiredAccountId:
+          simulate_expired_account_id === account_id ? account_id : undefined,
       }
     );
 

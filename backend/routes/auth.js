@@ -12,6 +12,11 @@ const {
 
 const router = express.Router();
 const SALT_ROUNDS = 10;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function isValidEmail(value) {
+  return EMAIL_REGEX.test(String(value || '').trim());
+}
 
 /**
  * [ACC-01] 1. 회원가입 (POST /api/auth/signup)
@@ -27,7 +32,8 @@ router.post(
     const rawAccountId = body.account_id ?? body.userId ?? body.email;
     const rawPassword = body.password;
     const rawUsername = body.username ?? body.name;
-    const rawEmergencyContact = body.emergency_contact ?? body.recipientPhone ?? '';
+    const rawEmergencyContact =
+      body.emergency_contact ?? body.recipientEmail ?? body.recipientPhone ?? '';
     const rawInactivityDays = body.inactivity_days ?? body.deadmanDays ?? 90;
 
     if (!rawAccountId || !rawPassword) {
@@ -46,6 +52,9 @@ router.post(
     }
     if (password.length < 8) {
       throw new HttpError(400, '비밀번호는 8자 이상이어야 합니다.');
+    }
+    if (emergency_contact && !isValidEmail(emergency_contact)) {
+      throw new HttpError(400, '비상 수신자 이메일(emergency_contact) 형식이 올바르지 않습니다.');
     }
 
     // 중복 아이디 확인
@@ -152,12 +161,17 @@ const updateEmergencyContactHandler = asyncHandler(async (req, res) => {
   const body = req.body || {};
   const user = req.user;
 
-  const newEmergencyContact = body.emergency_contact ?? body.recipientPhone;
+  const newEmergencyContact =
+    body.emergency_contact ?? body.recipientEmail ?? body.recipientPhone;
   const newInactivityDays = body.inactivity_days ?? body.deadmanDays;
   const newUsername = body.username ?? body.name;
 
   if (newEmergencyContact !== undefined) {
-    user.emergency_contact = String(newEmergencyContact).trim();
+    const trimmedContact = String(newEmergencyContact).trim();
+    if (trimmedContact && !isValidEmail(trimmedContact)) {
+      throw new HttpError(400, '비상 수신자 이메일(emergency_contact) 형식이 올바르지 않습니다.');
+    }
+    user.emergency_contact = trimmedContact;
   }
   if (newInactivityDays !== undefined) {
     const days = Number(newInactivityDays);
@@ -179,5 +193,69 @@ const updateEmergencyContactHandler = asyncHandler(async (req, res) => {
 
 router.put('/emergency-contact', authenticate, updateEmergencyContactHandler);
 router.patch('/me', authenticate, updateEmergencyContactHandler);
+
+/**
+ * [ACC-03] 5. 비밀번호 변경 (PATCH /api/auth/password)
+ */
+router.patch(
+  '/password',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const { current_password, new_password } = req.body || {};
+    if (!current_password || !new_password) {
+      throw new HttpError(400, '현재 비밀번호와 새 비밀번호를 모두 입력해 주세요.');
+    }
+
+    const user = req.user;
+    const isMatch = await bcrypt.compare(String(current_password), user.password);
+    if (!isMatch) {
+      throw new HttpError(401, '현재 비밀번호가 올바르지 않습니다.');
+    }
+
+    const nextPw = String(new_password);
+    if (nextPw.length < 8) {
+      throw new HttpError(400, '새 비밀번호는 8자 이상이어야 합니다.');
+    }
+
+    user.password = await bcrypt.hash(nextPw, SALT_ROUNDS);
+    saveStoreToDisk();
+
+    res.status(200).json({
+      success: true,
+      message: '비밀번호가 안전하게 변경되었습니다.',
+    });
+  })
+);
+
+/**
+ * [ACC-04] 6. 회원 탈퇴 및 관련 데이터 일괄 삭제 (DELETE /api/auth/me)
+ */
+router.delete(
+  '/me',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const userId = req.user.user_id;
+
+    const userInterviewIds = store.interviews
+      .filter((i) => i.user_id === userId)
+      .map((i) => i.interview_id);
+
+    store.users = store.users.filter((u) => u.user_id !== userId);
+    store.diaries = store.diaries.filter((d) => d.user_id !== userId);
+    store.interviews = store.interviews.filter((i) => i.user_id !== userId);
+    store.interviewQs = store.interviewQs.filter(
+      (q) => !userInterviewIds.includes(q.interview_id)
+    );
+    store.time_capsules = store.time_capsules.filter((c) => c.user_id !== userId);
+    store.notifications = store.notifications.filter((n) => n.user_id !== userId);
+
+    saveStoreToDisk();
+
+    res.status(200).json({
+      success: true,
+      message: '회원 탈퇴 및 모든 기록 삭제가 완료되었습니다.',
+    });
+  })
+);
 
 module.exports = router;

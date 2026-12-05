@@ -8,10 +8,13 @@ const router = express.Router();
 router.use(authenticate);
 
 const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
+const VERTEX_EXPRESS_BASE_URL = 'https://aiplatform.googleapis.com/v1/publishers/google/models';
 const AUTOBIOGRAPHY_PREFIX = '[자서전 완성본]\n';
 
 /**
  * Gemini API 호출 헬퍼
+ * - AQ. 으로 시작하는 키는 Vertex AI Express Mode 엔드포인트(aiplatform.googleapis.com)로 자동 분기
+ * - 그 외(AIza...) 키는 Google AI Studio 엔드포인트(generativelanguage.googleapis.com)로 호출
  */
 async function callGeminiChat({
   systemPrompt,
@@ -19,16 +22,24 @@ async function callGeminiChat({
   model = 'gemini-2.5-flash',
   temperature = 0.7,
 }) {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) return null;
 
-  const url = `${GEMINI_API_BASE_URL}/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const isVertexExpressKey = apiKey.startsWith('AQ.');
+  const url = isVertexExpressKey
+    ? `${VERTEX_EXPRESS_BASE_URL}/${model}:generateContent`
+    : `${GEMINI_API_BASE_URL}/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const headers = {
+    'Content-Type': 'application/json',
+  };
+  if (isVertexExpressKey) {
+    headers['x-goog-api-key'] = apiKey;
+  }
 
   const response = await fetch(url, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
+    headers,
     body: JSON.stringify({
       systemInstruction: {
         parts: [{ text: systemPrompt }],

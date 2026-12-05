@@ -72,6 +72,15 @@ export default function SignupModal({ isOpen, onClose }: SignupModalProps) {
     const finalContact = skipDeadman ? '' : recipientEmail.trim();
     const finalDays = skipDeadman ? 90 : deadmanDays;
 
+    if (!skipDeadman && finalContact) {
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(finalContact)) {
+        setErrorMessage('올바른 비상 수신자 이메일 형식을 입력해 주세요.');
+        setIsSubmitting(false);
+        return;
+      }
+    }
+
     try {
       // MEDELIVERY API v2.0 [ACC-01] 실제 회원가입 요청
       const response = await fetch(`${API_BASE_URL}/auth/signup`, {
@@ -100,7 +109,7 @@ export default function SignupModal({ isOpen, onClose }: SignupModalProps) {
       resetAndClose();
     } catch {
       setErrorMessage(
-        '서버(http://3.26.210.69:4000)에 연결할 수 없습니다. 네트워크 상태를 확인해 주세요.'
+        '서버(http://medelivery.duckdns.org)에 연결할 수 없습니다. 네트워크 상태를 확인해 주세요.'
       );
     } finally {
       setIsSubmitting(false);
