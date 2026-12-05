@@ -18,7 +18,7 @@ export default function SignupModal({ isOpen, onClose }: SignupModalProps) {
   const [name, setName] = useState('');
 
   // 2단계 데드맨 스위치 설정 (API v2.0 기본값 90일)
-  const [recipientPhone, setRecipientPhone] = useState('');
+  const [recipientEmail, setRecipientEmail] = useState('');
   const [deadmanDays, setDeadmanDays] = useState<number>(90);
 
   const [errorMessage, setErrorMessage] = useState('');
@@ -32,7 +32,7 @@ export default function SignupModal({ isOpen, onClose }: SignupModalProps) {
     setPassword('');
     setPasswordConfirm('');
     setName('');
-    setRecipientPhone('');
+    setRecipientEmail('');
     setDeadmanDays(90);
     setErrorMessage('');
     onClose();
@@ -69,7 +69,7 @@ export default function SignupModal({ isOpen, onClose }: SignupModalProps) {
 
     const trimmedId = userId.trim();
     const finalUsername = name.trim() || trimmedId;
-    const finalContact = skipDeadman ? '' : recipientPhone.trim();
+    const finalContact = skipDeadman ? '' : recipientEmail.trim();
     const finalDays = skipDeadman ? 90 : deadmanDays;
 
     try {
@@ -211,13 +211,13 @@ export default function SignupModal({ isOpen, onClose }: SignupModalProps) {
             <div className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-[#5C4632] mb-1.5">
-                  비상 수신자 전화번호
+                  비상 수신자 이메일
                 </label>
                 <input
-                  type="tel"
-                  value={recipientPhone}
-                  onChange={(e) => setRecipientPhone(e.target.value)}
-                  placeholder="010-0000-0000"
+                  type="email"
+                  value={recipientEmail}
+                  onChange={(e) => setRecipientEmail(e.target.value)}
+                  placeholder="example@email.com"
                   className="w-full h-10 px-3.5 text-xs bg-white border border-[#E8E1D9] rounded-xl focus:outline-none focus:border-[#9B7348]"
                 />
               </div>

@@ -31,12 +31,9 @@ interface ProfileEditPageProps {
   onNavigate?: (path: string) => void;
 }
 
-// 휴대폰 번호 자동 하이픈 포맷팅 (010-0000-0000)
-function formatPhoneNumber(value: string): string {
-  const digits = value.replace(/\D/g, '').slice(0, 11);
-  if (digits.length <= 3) return digits;
-  if (digits.length <= 7) return `${digits.slice(0, 3)}-${digits.slice(3)}`;
-  return `${digits.slice(0, 3)}-${digits.slice(3, 7)}-${digits.slice(7)}`;
+// 이메일 형식 유효성 검사
+function isValidEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 }
 
 export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPageProps) {
@@ -55,13 +52,13 @@ export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPag
   const [showConfirmPw, setShowConfirmPw] = useState(false);
   const [isSavingPassword, setIsSavingPassword] = useState(false);
 
-  // 3. 수신자 번호 변경 및 인증 상태
-  const [currentRecipientPhone, setCurrentRecipientPhone] = useState('');
-  const [newPhone, setNewPhone] = useState('');
+  // 3. 수신자 이메일 변경 및 인증 상태
+  const [currentRecipientEmail, setCurrentRecipientEmail] = useState('');
+  const [newEmail, setNewEmail] = useState('');
   const [verificationCode, setVerificationCode] = useState('');
   const [sentCode, setSentCode] = useState<string | null>(null);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
-  const [isPhoneVerified, setIsPhoneVerified] = useState(false);
+  const [isEmailVerified, setIsEmailVerified] = useState(false);
 
   // 4. 알림 수신 설정 토글 상태
   const [emailNotify, setEmailNotify] = useState(true);
@@ -82,7 +79,7 @@ export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPag
         const parsed: UserProfile = JSON.parse(savedUser);
         setUser(parsed);
         if (parsed.profile_image) setProfileImage(parsed.profile_image);
-        if (parsed.emergency_contact) setCurrentRecipientPhone(parsed.emergency_contact);
+        if (parsed.emergency_contact) setCurrentRecipientEmail(parsed.emergency_contact);
         if (parsed.notifications) {
           setEmailNotify(parsed.notifications.email ?? true);
           setSmsNotify(parsed.notifications.sms ?? true);
@@ -125,7 +122,7 @@ export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPag
             return merged;
           });
           if (result.data.emergency_contact !== undefined) {
-            setCurrentRecipientPhone(result.data.emergency_contact || '');
+            setCurrentRecipientEmail(result.data.emergency_contact || '');
           }
         }
       } catch {
@@ -235,25 +232,24 @@ export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPag
       setConfirmPassword('');
       alert('비밀번호가 안전하게 변경되었습니다.');
     } catch {
-      alert('서버(http://3.26.210.69:4000)에 연결할 수 없어 비밀번호를 변경하지 못했습니다.');
+      alert('서버에 연결할 수 없어 비밀번호를 변경하지 못했습니다.');
     } finally {
       setIsSavingPassword(false);
     }
   };
 
-  // [3] 수신자 번호 인증번호 발송 및 확인
+  // [3] 수신자 이메일 인증번호 발송 및 확인
   const handleSendVerification = () => {
-    const digits = newPhone.replace(/\D/g, '');
-    if (digits.length < 10) {
-      alert('올바른 새 휴대폰 번호를 입력해 주세요.');
+    if (!isValidEmail(newEmail)) {
+      alert('올바른 새 수신자 이메일 주소를 입력해 주세요.');
       return;
     }
 
     const generated = String(Math.floor(100000 + Math.random() * 900000));
     setSentCode(generated);
     setRemainingSeconds(180);
-    setIsPhoneVerified(false);
-    alert(`인증번호가 발송되었습니다.\n(인증번호: ${generated})`);
+    setIsEmailVerified(false);
+    alert(`${newEmail.trim()} 주소로 인증번호가 발송되었습니다.\n(인증번호: ${generated})`);
   };
 
   const handleVerifyCode = () => {
@@ -270,9 +266,9 @@ export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPag
       return;
     }
 
-    setIsPhoneVerified(true);
+    setIsEmailVerified(true);
     setRemainingSeconds(0);
-    alert('휴대폰 번호 인증이 완료되었습니다. 하단의 [변경사항 저장]을 누르면 적용됩니다.');
+    alert('이메일 인증이 완료되었습니다. 하단의 [변경사항 저장]을 누르면 적용됩니다.');
   };
 
   // [5] 회원 탈퇴 실행 (DELETE /api/auth/me)
@@ -316,7 +312,7 @@ export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPag
         goToRoute(ROUTES.login);
       }
     } catch {
-      alert('서버(http://3.26.210.69:4000)에 연결할 수 없어 회원 탈퇴를 처리하지 못했습니다.');
+      alert('서버에 연결할 수 없어 회원 탈퇴를 처리하지 못했습니다.');
     } finally {
       setIsWithdrawing(false);
     }
@@ -330,13 +326,14 @@ export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPag
       return;
     }
 
-    if (newPhone.trim() && !isPhoneVerified) {
-      alert('새 휴대폰 번호 인증을 먼저 완료해 주세요.');
+    if (newEmail.trim() && !isEmailVerified) {
+      alert('새 수신자 이메일 인증을 먼저 완료해 주세요.');
       return;
     }
 
     setIsSavingAll(true);
-    const nextRecipientPhone = isPhoneVerified && newPhone ? newPhone : currentRecipientPhone;
+    const nextRecipientEmail =
+      isEmailVerified && newEmail.trim() ? newEmail.trim() : currentRecipientEmail;
 
     try {
       const response = await fetch(`${API_BASE_URL}/auth/me`, {
@@ -346,7 +343,7 @@ export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPag
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          emergency_contact: nextRecipientPhone,
+          emergency_contact: nextRecipientEmail,
         }),
       });
 
@@ -367,7 +364,7 @@ export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPag
         ...(user || { user_id: 0, account_id: '', username: '' }),
         ...(result.data || {}),
         profile_image: profileImage,
-        emergency_contact: result.data?.emergency_contact ?? nextRecipientPhone,
+        emergency_contact: result.data?.emergency_contact ?? nextRecipientEmail,
         notifications: {
           email: emailNotify,
           sms: smsNotify,
@@ -376,17 +373,17 @@ export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPag
       };
 
       setUser(updatedUser);
-      setCurrentRecipientPhone(updatedUser.emergency_contact || '');
-      setNewPhone('');
+      setCurrentRecipientEmail(updatedUser.emergency_contact || '');
+      setNewEmail('');
       setVerificationCode('');
       setSentCode(null);
-      setIsPhoneVerified(false);
+      setIsEmailVerified(false);
 
       localStorage.setItem('user', JSON.stringify(updatedUser));
       alert('변경사항이 저장되었습니다.');
       goToRoute(ROUTES.profile);
     } catch {
-      alert('서버(http://3.26.210.69:4000)에 연결할 수 없어 변경사항을 저장하지 못했습니다.');
+      alert('서버에 연결할 수 없어 변경사항을 저장하지 못했습니다.');
     } finally {
       setIsSavingAll(false);
     }
@@ -445,7 +442,7 @@ export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPag
             프로필 및 계정 설정
           </h1>
           <p className="text-xs sm:text-[13px] text-[#7D6E60]">
-            개인 정보, 수신자 번호 및 보안 설정을 관리하세요.
+            개인 정보, 수신자 이메일 및 보안 설정을 관리하세요.
           </p>
         </section>
 
@@ -473,7 +470,6 @@ export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPag
                   </div>
 
                   <div className="flex flex-wrap items-center gap-5">
-                    {/* 원형 프로필 사진 또는 한 글자 아바타 */}
                     <div className="w-20 h-20 rounded-full overflow-hidden bg-[#9B7348] text-white font-['Noto_Serif_KR',serif] text-2xl font-bold flex items-center justify-center border-2 border-[#E5D7C4] shrink-0">
                       {profileImage ? (
                         <img
@@ -536,7 +532,6 @@ export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPag
                   </div>
 
                   <div className="space-y-4">
-                    {/* 현재 비밀번호 */}
                     <div>
                       <label className="block text-xs font-semibold text-[#3E2D1E] mb-1.5">
                         현재 비밀번호
@@ -560,7 +555,6 @@ export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPag
                       </div>
                     </div>
 
-                    {/* 새 비밀번호 */}
                     <div>
                       <label className="block text-xs font-semibold text-[#3E2D1E] mb-1.5">
                         새 비밀번호
@@ -584,7 +578,6 @@ export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPag
                       </div>
                     </div>
 
-                    {/* 새 비밀번호 확인 */}
                     <div>
                       <label className="block text-xs font-semibold text-[#3E2D1E] mb-1.5">
                         새 비밀번호 확인
@@ -625,32 +618,32 @@ export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPag
                 </div>
               </section>
 
-              {/* 3번째 칸: 수신자 전화번호 변경 */}
+              {/* 3번째 칸: 수신자 이메일 변경 */}
               <section className="bg-white border border-[#E8E1D9] rounded-2xl p-6 sm:p-8 shadow-2xs">
                 <div className="grid grid-cols-1 md:grid-cols-[240px_1fr] gap-6 items-start">
                   <div>
                     <div className="w-8 h-8 rounded-lg bg-[#FAF6F0] border border-[#EFE6D8] flex items-center justify-center text-[#9B7348] mb-3">
                       <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <rect x="5" y="2" width="14" height="20" rx="2" ry="2" />
-                        <line x1="12" y1="18" x2="12.01" y2="18" />
+                        <rect x="2" y="4" width="20" height="16" rx="2" />
+                        <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
                       </svg>
                     </div>
-                    <h2 className="text-sm font-bold text-[#2C221A] mb-1">수신자 번호 변경</h2>
+                    <h2 className="text-sm font-bold text-[#2C221A] mb-1">수신자 이메일 변경</h2>
                     <p className="text-xs text-[#8C7A68] leading-relaxed">
-                      추억을 전달받을 휴대폰 번호를 확인하고 변경하세요.
+                      추억을 전달받을 수신자 이메일 주소를 확인하고 변경하세요.
                     </p>
                   </div>
 
                   <div className="space-y-4">
-                    {/* 현재 등록된 수신자 번호 */}
+                    {/* 현재 등록된 수신자 이메일 */}
                     <div>
                       <label className="block text-xs font-semibold text-[#3E2D1E] mb-1.5">
-                        현재 등록된 수신자 번호
+                        현재 등록된 수신자 이메일
                       </label>
                       <div className="relative">
                         <input
-                          type="text"
-                          value={currentRecipientPhone || '등록된 번호 없음'}
+                          type="email"
+                          value={currentRecipientEmail || '등록된 이메일 없음'}
                           disabled
                           className="w-full h-11 px-4 pr-10 text-xs sm:text-sm bg-[#F4EFE8] border border-[#E8E1D9] rounded-xl text-[#7D6E60] cursor-not-allowed"
                         />
@@ -667,20 +660,20 @@ export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPag
                       </div>
                     </div>
 
-                    {/* 새 휴대폰 번호 */}
+                    {/* 새 수신자 이메일 */}
                     <div>
                       <label className="block text-xs font-semibold text-[#3E2D1E] mb-1.5">
-                        새 휴대폰 번호
+                        새 수신자 이메일
                       </label>
                       <div className="flex gap-2">
                         <input
-                          type="tel"
-                          value={newPhone}
+                          type="email"
+                          value={newEmail}
                           onChange={(e) => {
-                            setNewPhone(formatPhoneNumber(e.target.value));
-                            setIsPhoneVerified(false);
+                            setNewEmail(e.target.value);
+                            setIsEmailVerified(false);
                           }}
-                          placeholder="010-0000-0000"
+                          placeholder="recipient@example.com"
                           className="flex-1 h-11 px-4 text-xs sm:text-sm bg-[#FAF6F0]/60 border border-[#E8E1D9] rounded-xl text-[#2C221A] placeholder:text-[#B5AAA0] focus:outline-none focus:border-[#9B7348] focus:bg-white"
                         />
                         <button
@@ -704,7 +697,7 @@ export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPag
                             남은 시간 {formattedTimer}
                           </span>
                         )}
-                        {isPhoneVerified && (
+                        {isEmailVerified && (
                           <span className="text-[11px] font-bold text-emerald-700">
                             ✓ 인증 완료
                           </span>
@@ -728,12 +721,12 @@ export default function ProfileEditPage({ onLogout, onNavigate }: ProfileEditPag
                         </button>
                       </div>
                       <p className="text-[11px] text-[#9E9286] mt-1.5">
-                        문자로 받은 인증번호를 3분 이내에 입력해 주세요.
+                        이메일로 받은 인증번호를 3분 이내에 입력해 주세요.
                       </p>
                     </div>
 
                     <div className="rounded-xl bg-[#FAF6F0] border border-[#EFE6D8] px-3.5 py-2.5 text-[11px] text-[#7D6E60]">
-                      ⓘ 번호 인증 후 &apos;변경사항 저장&apos;을 누르면 새 번호가 적용됩니다.
+                      ⓘ 이메일 인증 후 &apos;변경사항 저장&apos;을 누르면 새 수신자 이메일이 적용됩니다.
                     </div>
                   </div>
                 </div>

@@ -7,49 +7,56 @@ const router = express.Router();
 // 모든 AI 자서전 인터뷰 API는 로그인 인증 필요 (호출 시 last_active_at 자동 갱신)
 router.use(authenticate);
 
-const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
+const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 const AUTOBIOGRAPHY_PREFIX = '[자서전 완성본]\n';
 
 /**
- * Groq Chat Completions 호출 헬퍼
+ * Gemini API 호출 헬퍼
  */
-async function callGroqChat({
+async function callGeminiChat({
   systemPrompt,
   userPrompt,
-  model = 'llama-3.1-8b-instant',
+  model = 'gemini-2.5-flash',
   temperature = 0.7,
 }) {
-  const apiKey = process.env.GROQ_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
 
-  const response = await fetch(GROQ_API_URL, {
+  const url = `${GEMINI_API_BASE_URL}/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const response = await fetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model,
-      temperature,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt },
+      systemInstruction: {
+        parts: [{ text: systemPrompt }],
+      },
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: userPrompt }],
+        },
       ],
+      generationConfig: {
+        temperature,
+      },
     }),
   });
 
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
-    throw new Error(`Groq HTTP ${response.status}: ${errText}`);
+    throw new Error(`Gemini HTTP ${response.status}: ${errText}`);
   }
 
   const json = await response.json();
-  return json.choices?.[0]?.message?.content?.trim() || null;
+  return json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null;
 }
 
 /**
- * [1. AI 인터뷰 질문 생성기 — Groq LLM 자동 연동]
- * - GROQ_API_KEY가 .env에 설정되어 있으면 Groq LLM이 이전 대화를 읽고 다음 질문을 생성합니다.
+ * [1. AI 인터뷰 질문 생성기 — Gemini LLM 자동 연동]
+ * - GEMINI_API_KEY가 .env에 설정되어 있으면 Gemini LLM이 이전 대화를 읽고 다음 질문을 생성합니다.
  * - 키가 없거나 호출이 실패하면 단원 주제와 문답 단계에 맞춰 내장 인터뷰 질문이 자동 생성됩니다.
  */
 async function generateNextAiQuestion(chapterName, previousQuestions = []) {
@@ -59,11 +66,11 @@ async function generateNextAiQuestion(chapterName, previousQuestions = []) {
   const stepIndex = pureQna.length;
   const chapter = String(chapterName || '').trim();
 
-  if (process.env.GROQ_API_KEY) {
+  if (process.env.GEMINI_API_KEY) {
     try {
       const historyText = pureQna.map((q) => q.question_answer).join('\n\n');
-      const aiText = await callGroqChat({
-        model: 'llama-3.1-8b-instant',
+      const aiText = await callGeminiChat({
+        model: 'gemini-2.5-flash',
         temperature: 0.7,
         systemPrompt:
           '당신은 사용자의 인생 이야기를 따뜻하고 깊이 있게 이끌어내는 자서전 인터뷰어입니다. 반드시 자연스러운 한국어로만 답변하며, "Q:" 같은 접두사나 부가 설명 없이 질문 한두 문장만 출력하세요.',
@@ -77,7 +84,7 @@ ${historyText || '(아직 문답 없음 - 첫 질문을 해주세요)'}
       if (aiText) return aiText;
     } catch (err) {
       console.warn(
-        '[AI Interview] Groq API 호출 실패, 내장 시나리오로 대체합니다:',
+        '[AI Interview] Gemini API 호출 실패, 내장 시나리오로 대체합니다:',
         err.message
       );
     }
@@ -99,7 +106,7 @@ ${historyText || '(아직 문답 없음 - 첫 질문을 해주세요)'}
 }
 
 /**
- * [2. 문답(Q&A) 기반 1인칭 자서전 본문 자동 생성기 — Groq LLM & 내장 에디터 호환]
+ * [2. 문답(Q&A) 기반 1인칭 자서전 본문 자동 생성기 — Gemini LLM & 내장 에디터 호환]
  */
 async function buildAutobiographyFromQna(chapterName, questions = []) {
   const pureQna = questions.filter(
@@ -110,11 +117,11 @@ async function buildAutobiographyFromQna(chapterName, questions = []) {
     return '';
   }
 
-  if (process.env.GROQ_API_KEY) {
+  if (process.env.GEMINI_API_KEY) {
     try {
       const historyText = pureQna.map((q) => q.question_answer).join('\n\n');
-      const story = await callGroqChat({
-        model: 'llama-3.3-70b-versatile',
+      const story = await callGeminiChat({
+        model: 'gemini-2.5-flash',
         temperature: 0.75,
         systemPrompt:
           '당신은 인터뷰 기록을 바탕으로 감동적인 자서전을 집필하는 전문 작가입니다. 반드시 유려한 한국어 1인칭("나") 시점 산문(2~3문단)으로만 작성하고, 불필요한 머리말이나 해설은 붙이지 마세요.',
@@ -127,7 +134,7 @@ ${historyText}
       if (story) return story;
     } catch (err) {
       console.warn(
-        '[AI Autobiography] Groq 자서전 생성 실패, 내장 자서전 편집기로 대체합니다:',
+        '[AI Autobiography] Gemini 자서전 생성 실패, 내장 자서전 편집기로 대체합니다:',
         err.message
       );
     }
@@ -155,34 +162,32 @@ ${historyText}
 }
 
 /**
- * 단원 번호(interview_id) 및 질문 번호(question_id) 재정렬 헬퍼
- * - MySQL PRIMARY KEY(question_id) 중복을 막기 위해 전체 interviewQs 테이블 기준으로 고유 번호(1..N)를 부여합니다.
+ * 전체 고유 interview_id 발급 헬퍼
+ * - 계정별로 1번부터 중복 생성되지 않도록 전체 interviews 테이블 기준 고유 번호를 발급합니다.
  */
-function reindexUserInterviews(userId) {
-  const userInterviews = store.interviews.filter((i) => i.user_id === userId);
-  const idMap = new Map();
-
-  userInterviews.forEach((itv, idx) => {
-    const oldId = itv.interview_id;
-    const newId = idx + 1;
-    idMap.set(oldId, newId);
-    itv.interview_id = newId;
-  });
-
-  store.interviewQs.forEach((q) => {
-    if (idMap.has(q.interview_id)) {
-      q.interview_id = idMap.get(q.interview_id);
-    }
-  });
-
-  seq.interview_id = store.interviews.length + 1;
+function getNextInterviewId() {
+  const maxExistingId = store.interviews.reduce(
+    (max, item) => (Number(item.interview_id) > max ? Number(item.interview_id) : max),
+    0
+  );
+  const currentSeq = Number(seq.interview_id) || 1;
+  const nextId = Math.max(maxExistingId + 1, currentSeq);
+  seq.interview_id = nextId + 1;
+  return nextId;
 }
 
-function reindexInterviewQuestions() {
-  store.interviewQs.forEach((q, idx) => {
-    q.question_id = idx + 1;
-  });
-  seq.question_id = store.interviewQs.length + 1;
+/**
+ * 전체 고유 question_id 발급 헬퍼
+ */
+function getNextQuestionId() {
+  const maxExistingId = store.interviewQs.reduce(
+    (max, item) => (Number(item.question_id) > max ? Number(item.question_id) : max),
+    0
+  );
+  const currentSeq = Number(seq.question_id) || 1;
+  const nextId = Math.max(maxExistingId + 1, currentSeq);
+  seq.question_id = nextId + 1;
+  return nextId;
 }
 
 /**
@@ -220,14 +225,10 @@ router.post(
       throw new HttpError(400, '자서전 단원명(chapter_name)은 100자 이하로 입력해 주세요.');
     }
 
-    const myInterviewCount = store.interviews.filter(
-      (i) => i.user_id === req.user.user_id
-    ).length;
-
     const firstAiQuestion = await generateNextAiQuestion(trimmedChapter, []);
 
     const newInterview = {
-      interview_id: myInterviewCount + 1,
+      interview_id: getNextInterviewId(),
       user_id: req.user.user_id,
       chapter_name: trimmedChapter,
       created_at: new Date().toISOString(),
@@ -236,7 +237,6 @@ router.post(
     };
 
     store.interviews.push(newInterview);
-    reindexUserInterviews(req.user.user_id);
     saveStoreToDisk();
 
     res.status(201).json({
@@ -304,11 +304,8 @@ router.post(
     }
 
     if (!interview) {
-      const myInterviewCount = store.interviews.filter(
-        (i) => i.user_id === req.user.user_id
-      ).length;
       interview = {
-        interview_id: myInterviewCount + 1,
+        interview_id: getNextInterviewId(),
         user_id: req.user.user_id,
         chapter_name: trimmedChapter,
         created_at: new Date().toISOString(),
@@ -316,16 +313,16 @@ router.post(
         autobiography_text: trimmedContent,
       };
       store.interviews.push(interview);
-      reindexUserInterviews(req.user.user_id);
     } else {
       interview.chapter_name = trimmedChapter;
       interview.autobiography_text = trimmedContent;
     }
 
-    // 기존 [자서전 완성본] 레코드가 있으면 덮어쓰고, 없으면 새로 추가
+    // 기존 [자서전 완성본] 레코드가 있으면 덮어쓰고, 없으면 user_id와 함께 새로 추가
     let finalRecord = store.interviewQs.find(
       (q) =>
         q.interview_id === interview.interview_id &&
+        q.user_id === req.user.user_id &&
         String(q.question_answer).startsWith('[자서전 완성본]')
     );
 
@@ -333,12 +330,12 @@ router.post(
       finalRecord.question_answer = `${AUTOBIOGRAPHY_PREFIX}${trimmedContent}`;
     } else {
       finalRecord = {
-        question_id: store.interviewQs.length + 1,
+        question_id: getNextQuestionId(),
         interview_id: interview.interview_id,
+        user_id: req.user.user_id,
         question_answer: `${AUTOBIOGRAPHY_PREFIX}${trimmedContent}`,
       };
       store.interviewQs.push(finalRecord);
-      reindexInterviewQuestions();
     }
 
     saveStoreToDisk();
@@ -373,7 +370,7 @@ router.post(
 
     const body = req.body || {};
     const existingQs = store.interviewQs.filter(
-      (q) => q.interview_id === interview.interview_id
+      (q) => q.interview_id === interview.interview_id && q.user_id === req.user.user_id
     );
 
     let combinedQuestionAnswer = body.question_answer
@@ -398,16 +395,16 @@ router.post(
     }
 
     const newRecord = {
-      question_id: store.interviewQs.length + 1,
+      question_id: getNextQuestionId(),
       interview_id: interview.interview_id,
+      user_id: req.user.user_id,
       question_answer: combinedQuestionAnswer,
     };
 
     store.interviewQs.push(newRecord);
-    reindexInterviewQuestions();
 
     const updatedQs = store.interviewQs.filter(
-      (q) => q.interview_id === interview.interview_id
+      (q) => q.interview_id === interview.interview_id && q.user_id === req.user.user_id
     );
 
     // 답변이 새로 추가될 때만 AI 호출하여 다음 질문과 자서전 초안을 갱신 후 캐싱
@@ -432,7 +429,7 @@ router.post(
 
 /**
  * [ITV-02] 5. 단원별 질문·답변 기록 및 자서전 본문 조회 (GET /api/interviews/:interview_id/questions)
- * - 이미 생성/저장된 자서전 본문과 다음 AI 질문이 있으면 Groq API를 불필요하게 재호출하지 않고 즉시 반환합니다.
+ * - 이미 생성/저장된 자서전 본문과 다음 AI 질문이 있으면 Gemini API를 불필요하게 재호출하지 않고 즉시 반환합니다.
  */
 const getInterviewQuestionsHandler = asyncHandler(async (req, res) => {
   const interviewId = Number(req.params.interview_id);
@@ -445,7 +442,7 @@ const getInterviewQuestionsHandler = asyncHandler(async (req, res) => {
   }
 
   const questions = store.interviewQs
-    .filter((q) => q.interview_id === interview.interview_id)
+    .filter((q) => q.interview_id === interview.interview_id && q.user_id === req.user.user_id)
     .sort((a, b) => a.question_id - b.question_id);
 
   let nextAiQuestion = interview.next_ai_question;
@@ -502,15 +499,14 @@ router.delete(
 
     store.interviews.splice(index, 1);
     store.interviewQs = store.interviewQs.filter(
-      (q) => q.interview_id !== interviewId
+      (q) => !(q.interview_id === interviewId && q.user_id === req.user.user_id)
     );
 
-    reindexUserInterviews(req.user.user_id);
-    reindexInterviewQuestions();
     saveStoreToDisk();
 
     const remaining = store.interviews
       .filter((i) => i.user_id === req.user.user_id)
+      .sort((a, b) => a.interview_id - b.interview_id)
       .map((i) => ({
         interview_id: i.interview_id,
         user_id: i.user_id,
@@ -520,7 +516,7 @@ router.delete(
 
     res.status(200).json({
       success: true,
-      message: `${interviewId}번 자서전 단원이 삭제되었으며 단원 번호가 순서대로 앞당겨졌습니다.`,
+      message: `${interviewId}번 자서전 단원이 삭제되었습니다.`,
       data: remaining,
     });
   })
@@ -568,6 +564,7 @@ const finalizeAutobiographyHandler = asyncHandler(async (req, res) => {
     finalRecord = store.interviewQs.find(
       (q) =>
         q.interview_id === interview.interview_id &&
+        q.user_id === req.user.user_id &&
         String(q.question_answer).startsWith('[자서전 완성본]')
     );
 
@@ -575,12 +572,12 @@ const finalizeAutobiographyHandler = asyncHandler(async (req, res) => {
       finalRecord.question_answer = `${AUTOBIOGRAPHY_PREFIX}${trimmedContent}`;
     } else {
       finalRecord = {
-        question_id: store.interviewQs.length + 1,
+        question_id: getNextQuestionId(),
         interview_id: interview.interview_id,
+        user_id: req.user.user_id,
         question_answer: `${AUTOBIOGRAPHY_PREFIX}${trimmedContent}`,
       };
       store.interviewQs.push(finalRecord);
-      reindexInterviewQuestions();
     }
   }
 
