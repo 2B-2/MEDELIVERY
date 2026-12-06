@@ -30,7 +30,7 @@ const corsOrigin = process.env.CORS_ORIGIN
   : true;
 
 app.use(cors({ origin: corsOrigin }));
-app.use(express.json());
+app.use(express.json({ limit: "50mb" }));
 
 // 모든 데이터 변경 요청(POST, PUT, PATCH, DELETE) 완료 시 자동으로 로컬 파일(data.json)에 저장
 app.use((req, res, next) => {

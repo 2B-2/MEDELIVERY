@@ -72,6 +72,33 @@ function formatKoreanDateText(dateString: string): string {
   return `${yyyy}년 ${Number(mm)}월 ${Number(dd)}일`;
 }
 
+const compressImageDataUrl = (dataUrl: string): Promise<string> =>
+  new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 1200;
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        if (width > height) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
+        }
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return resolve(dataUrl);
+      ctx.drawImage(img, 0, 0, width, height);
+      resolve(canvas.toDataURL("image/jpeg", 0.8));
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+
 export default function TimeCapsuleWritePage({
   onLogout,
   onNavigate,
@@ -213,6 +240,9 @@ export default function TimeCapsuleWritePage({
     const isoOpenDate = new Date(`${openDate}T00:00:00.000Z`).toISOString();
 
     try {
+            const rawImages = attachedImages.map((img: any) => img.previewUrl || img.dataUrl || img.url || img).filter(Boolean);
+      const compressedImages = await Promise.all(rawImages.map((src: string) => compressImageDataUrl(src)));
+
       const response = await fetch(`${API_BASE_URL}/time-capsules`, {
         method: 'POST',
         headers: {
@@ -223,8 +253,8 @@ export default function TimeCapsuleWritePage({
           title: title.trim(),
           message: message.trim(),
           open_date: isoOpenDate,
-          images: attachedImages.map((img: any) => img.previewUrl || img.dataUrl || img.url || img),
-          image_url: (attachedImages[0] as any)?.previewUrl || (attachedImages[0] as any)?.dataUrl || (attachedImages[0] as any)?.url || (typeof attachedImages[0] === "string" ? attachedImages[0] : null),
+          images: compressedImages,
+          image_url: compressedImages[0] || null,
         }),
       });
 
